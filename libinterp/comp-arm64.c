@@ -186,6 +186,16 @@ enum
 					  (Rn<<5)|(Rd)
 #define STUB(Rn, Rd, O)		*code++ = (7<<27)|(IMM9(O)<<12)|\
 					  (Rn<<5)|(Rd)
+// Post-index offset (with writeback)
+#define LDWP(Rn, Rd, O)		*code++ = (3<<30)|(7<<27)|(1<<22)|(IMM9(O)<<12)|(1<<10)|\
+					   (Rn<<5)|(Rd)
+#define STWP(Rn, Rd, O)		*code++ = (3<<30)|(7<<27)|(IMM9(O)<<12)|(1<<10)|\
+					  (Rn<<5)|(Rd)
+#define LDBP(Rn, Rd, O)		*code++ = (7<<27)|(1<<22)|(IMM9(O)<<12)|(1<<10)|\
+					   (Rn<<5)|(Rd)
+#define STBP(Rn, Rd, O)		*code++ = (7<<27)|(IMM9(O)<<12)|(1<<10)|\
+					  (Rn<<5)|(Rd)
+
 #define Add 	0x0b
 #define Addi 	0x11
 #define Adc 	0x1a
@@ -435,8 +445,8 @@ flushcon(int genbr)
 	if(rcon.ptr == 0)
 		return;
 	if(genbr){
-		if(0)print("BR %d(PC)=%8.8p (len=%d)\n", (rcon.ptr*4+4-8)>>2, code+rcon.ptr+1, rcon.ptr);
-		BRA(AL, (rcon.ptr*4+4-8)>>2);
+		if(1)print("BR %d(PC)=%8.8p (len=%d)\n", (rcon.ptr*8+4)>>2, code+rcon.ptr+1, rcon.ptr);
+		BRA(AL, (rcon.ptr*8+4)>>2);
 	}
 	c = &rcon.table[0];
 	for(i = 0; i < rcon.ptr; i++) {
@@ -545,7 +555,7 @@ mem(int inst, ulong disp, int rm, int r)
 			return;
 		}
 		bit = disp < BITS(20) || -disp < BITS(20);
-		if(bit) {
+		if(0 && bit) {
 			ADR((ulong)code - (ulong)disp, r);
 			// DPI(Addi, rm, r, 0, 0) | bit;
 			return;
@@ -1145,8 +1155,15 @@ movloop(Inst *i, int s)
 	LDxP(RA1, RA0, s, b);
 	STxP(RA2, RA0, s, b);
 	*/
+	if(b) {
+		LDBP(RA1, RA0, s);
+		STBP(RA2, RA0, s);
+	}else{
+		LDWP(RA1, RA0, s);
+		STWP(RA2, RA0, s);
+	}
 	DPI(Subi, RA3, RA3, 0, 1) | SBIT;
-	BRA(NE, 3);
+	BRA(NE, -3);
 }
 
 static void
@@ -1208,9 +1225,8 @@ comgoto(Inst *i)
 
 	opwld(i, Ldw, RA1);
 	opwst(i, Lea, RA0);
-	/* TODO
-	LDRW(RA0, R15, (2<<3), RA1);
-	*/
+	LDRW(RA0, R15, RA1);
+	BR(R15);
 	flushcon(0);
 
 	if(pass == 0)
@@ -2229,7 +2245,7 @@ comd(Type *t)
 		for(m = 0x80; m != 0; m >>= 1) {
 			if(c & m) {
 				mem(Ldw, j, RFP, RA0);
-				CALL(base+macro[MacFRP]);
+				bl((ulong)(base+macro[MacFRP]));
 			}
 			j += sizeof(WORD*);
 		}

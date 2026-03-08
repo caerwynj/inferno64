@@ -19,3 +19,12 @@ define lsa
 disas/r $pc,+60
 end
 
+define pmodules
+set $current = modules
+while $current != 0
+	printf "%lx, %s\n", $current, $current->name
+	set $current = $current->link
+end
+end
+
+
