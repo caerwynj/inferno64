@@ -1,6 +1,8 @@
 #include "os.h"
 #include <libsec.h>
 
+void poly1305(uchar *dat, ulong ndat, uchar *key, ulong nkey, uchar tag[16], DigestState *ds);
+
 static void
 ccpolyotk(Chachastate *cs, DigestState *ds)
 {
