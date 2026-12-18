@@ -19,6 +19,9 @@
 #include <mp.h>
 #include <libsec.h>
 
+void kgerrstr(char *buf, size_t n);
+void kwerrstr(char *buf, char* err);
+
 /* kernel I/O – linked from emu; s32 in fns.h mapped to int here */
 extern int kopen(char*, int);
 extern int kclose(int);
