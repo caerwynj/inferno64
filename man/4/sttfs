@@ -1,0 +1,185 @@
+.TH STTFS 4
+.SH NAME
+sttfs \- speech-to-text file system
+.SH SYNOPSIS
+.B sttfs
+[
+.B -D
+] [
+.BI -m " mntpt"
+] [
+.BI -w " whisper-stt"
+] [
+.BI -r " rate"
+]
+.PP
+.B /n/stt/ctl
+.br
+.B /n/stt/clone
+.br
+.B /n/stt/audio
+.br
+.B /n/stt/text
+.br
+.BI /n/stt/ n /ctl
+.br
+.BI /n/stt/ n /audio
+.br
+.BI /n/stt/ n /text
+.SH DESCRIPTION
+.I Sttfs
+serves a Styx file system providing speech-to-text transcription backed
+by the host
+.B whisper.cpp
+wrapper
+.RB ( whisper-stt )
+and optional
+.B ffmpeg
+bandpass/loudness filtering invoked through
+.IR cmd (3)
+.RB ( #C/cmd ).
+.PP
+Without
+.BR -m ,
+.I sttfs
+serves Styx on file descriptor 0, suitable for mounting with
+.B "mount -A -c {sttfs} /n/stt"
+or exporting via
+.IR listen (1)
+or
+.IR regstyxlisten (8).
+With
+.BI -m " mntpt" ,
+.I sttfs
+mounts itself on
+.IR mntpt .
+.PP
+Options:
+.TP
+.B -D
+Enable Styx server protocol tracing.
+.TP
+.BI -m " mntpt"
+Mount the file tree on
+.I mntpt
+instead of serving on file descriptor 0.
+.TP
+.BI -w " whisper-stt"
+Path to the host transcription executable (default
+.BR /home/caerwyn/.local/bin/whisper-stt ).
+.TP
+.BI -r " rate"
+Default sample rate in Hz for raw PCM input (default
+.BR 16000 ).
+.PP
+The root directory exposes:
+.TP
+.B ctl
+Read to inspect the active
+.B whisper
+binary path, default sample
+.BR rate ,
+and
+.B filter
+state.
+Write
+.BI "whisper " path ,
+.BI "rate " hz ,
+or
+.B "filter on|off"
+to change global defaults.
+.TP
+.B clone
+Opening and reading
+.B clone
+allocates a new numbered session directory and returns its decimal
+session id
+.IR n .
+.TP
+.B audio
+One-shot shortcut for session
+.BR 0/audio .
+.TP
+.B text
+One-shot shortcut for session
+.BR 0/text .
+.PP
+Each numbered session directory
+.BI /n/stt/ n
+contains:
+.TP
+.B ctl
+Read to obtain the session id.
+Write
+.B reset
+or
+.B clear
+to discard buffered audio and cached transcript,
+.BI "rate " hz
+to set the raw PCM sample rate for this session, or
+.B "filter on|off"
+to toggle pre-transcription bandpass/normalization filtering.
+.TP
+.B audio
+Write 16-bit signed little-endian mono PCM audio
+.RB ( s16le )
+at the session's configured sample rate, or write a complete WAV file
+(auto-detected by the leading
+.B RIFF
+header). A write starting at offset 0 resets the audio buffer;
+subsequent writes append.
+.TP
+.B text
+Read-only. The first read after
+.B audio
+is written wraps raw PCM in a WAV header (if needed), runs
+.B whisper-stt
+synchronously, caches the resulting plain-text transcript, and returns
+it to the reader.
+.SH EXAMPLES
+Transcribe a raw 16 kHz mono PCM recording:
+.IP
+.EX
+mount -A -c {sttfs} /n/stt
+cat /tmp/mic.pcm > /n/stt/audio
+cat /n/stt/text
+.EE
+.PP
+Loopback test from
+.IR ttsfs (4)
+(22050 Hz) into
+.IR sttfs (4):
+.IP
+.EX
+id=`{cat /n/stt/clone}
+echo 'rate 22050' > /n/stt/$id/ctl
+echo -n 'Hello from Inferno 9P.' > /n/tts/text
+cat /n/tts/audio > /n/stt/$id/audio
+cat /n/stt/$id/text
+.EE
+.SH FILES
+.TF /n/stt/\fIn\fB/audio
+.TP
+.B /n/stt/ctl
+Global configuration file.
+.TP
+.B /n/stt/clone
+Session allocator.
+.TP
+.B /n/stt/audio
+Default session (0) audio input.
+.TP
+.B /n/stt/text
+Default session (0) transcribed text.
+.TP
+.BI /n/stt/ n /{ctl,audio,text}
+Per-session control, audio, and transcript files.
+.SH SOURCE
+.B /appl/cmd/sttfs.b
+.SH "SEE ALSO"
+.IR ttsfs (4),
+.IR voice (1),
+.IR audio (3),
+.IR cmd (3),
+.IR registry (4),
+.IR styxservers (2)

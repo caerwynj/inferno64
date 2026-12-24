@@ -1,0 +1,213 @@
+.TH VOICE 1
+.SH NAME
+voice \- native 9P embodied voice agent
+.SH SYNOPSIS
+.B voice
+[
+.B -1
+] [
+.BI -g " gain"
+] [
+.BI -v " vol"
+] [
+.BI -r " regaddr"
+] [
+.BI -s " text"
+]
+.SH DESCRIPTION
+.I Voice
+is a pure-9P Limbo voice agent that connects a networked microphone
+and speaker (such as a Raspberry Pi Pico W audio node), speech
+services
+.IR ttsfs (4)
+and
+.IR sttfs (4),
+an LLM service
+.IR llmfs (4),
+and embodied peripherals
+.IR worktopfs (4)
+and
+.IR camfs (4)
+into a single Inferno namespace shared with a persistent
+.IR claw (1)
+child process.
+.I Voice
+invokes no host OS commands directly; all I/O flows exclusively over
+Styx/9P mounts.
+.PP
+On startup,
+.I voice
+forks a private namespace, ensures
+.B /mnt/registry
+is mounted (dialing
+.I regaddr
+if absent), reads
+.BR /mnt/registry/index ,
+and discovers and mounts registered Styx services:
+.TP
+.B /n/audio
+First
+.B resource=audio
+service, preferring entries advertising a
+.B speaker
+attribute (skipping mic-only nodes such as a webcam).
+.TP
+.B /n/tts
+Service with
+.BR resource=tts ;
+falls back to spawning a local
+.IR ttsfs (4)
+if none is registered.
+.TP
+.B /n/stt
+Service with
+.BR resource=stt ;
+falls back to spawning a local
+.IR sttfs (4)
+if none is registered.
+.TP
+.B /n/llm
+Service with
+.B resource=llm
+(if
+.B /n/llm/clone
+is not already mounted).
+.TP
+.B /n/worktop
+Optional
+.B resource=projector
+service mounted so
+.IR claw (1)
+can draw directly onto the worktop.
+.TP
+.B /n/camera
+Optional
+.B resource=camera
+service mounted so
+.IR claw (1)
+can inspect snapshots.
+.PP
+In interactive listening mode,
+.I voice
+launches
+.B "claw -q"
+in the shared namespace, announces readiness through
+.BR /n/tts \(-> /n/audio ,
+and loops continuously:
+.IP 1.
+Configures the microphone via
+.B /n/audio/audioctl
+and reads 16 kHz mono PCM from
+.B /n/audio/audio
+using RMS energy voice-activity detection with ambient noise-floor
+tracking.
+.IP 2.
+Writes captured utterance PCM to
+.B /n/stt/audio
+and reads the transcription from
+.BR /n/stt/text .
+.IP 3.
+Sends the transcript to
+.B "claw -q"
+and reads the final spoken response up to the
+.B <<<CLAW_END>>>
+delimiter (allowing
+.I claw
+to execute any number of
+.B shell
+tool calls against the live namespace first).
+.IP 4.
+Strips markdown artifacts, synthesizes speech via
+.BR /n/tts/text \(-> /n/tts/audio ,
+and streams 22050 Hz PCM to
+.BR /n/audio/audio .
+.PP
+Options:
+.TP
+.B -1
+Run a single listen \(-> transcribe \(-> respond \(-> speak turn (with a
+15-second speech timeout) and exit cleanly.
+.TP
+.BI -g " gain"
+Microphone gain written to
+.B /n/audio/audioctl
+(default
+.BR 48 ).
+.TP
+.BI -v " vol"
+Speaker volume written to
+.B /n/audio/audioctl
+(default
+.BR 80 ).
+.TP
+.BI -r " regaddr"
+Registry dial string used if
+.B /mnt/registry/index
+is not already mounted (default
+.BR tcp!192.168.0.201!6675 ).
+.TP
+.BI -s " text"
+One-shot speak mode: mount
+.B /n/audio
+and
+.BR /n/tts ,
+synthesize and play
+.I text
+on the speaker, and exit without starting
+.B stt
+or
+.BR claw .
+.SH EXAMPLES
+Speak a one-shot announcement on the registered Pico W speaker:
+.IP
+.EX
+voice -s 'Inferno native speech services are online.'
+.EE
+.PP
+Run a single spoken turn:
+.IP
+.EX
+voice -1
+.EE
+.PP
+Run the continuous embodied voice loop against a custom registry:
+.IP
+.EX
+voice -r tcp!192.168.0.201!6675 -g 48 -v 80
+.EE
+.SH FILES
+.TF /mnt/registry/index
+.TP
+.B /mnt/registry/index
+Service directory queried to locate audio, speech, LLM, camera, and
+projector nodes.
+.TP
+.B /n/audio/{audio,audioctl}
+Mounted networked audio device.
+.TP
+.B /n/tts/{text,audio}
+Mounted text-to-speech server.
+.TP
+.B /n/stt/{audio,text}
+Mounted speech-to-text server.
+.TP
+.B /n/llm
+Mounted LLM server passed through to
+.IR claw (1).
+.TP
+.B /n/worktop
+Mounted projector overlay server (optional).
+.TP
+.B /n/camera
+Mounted camera capture server (optional).
+.SH SOURCE
+.B /appl/cmd/voice.b
+.SH "SEE ALSO"
+.IR claw (1),
+.IR ttsfs (4),
+.IR sttfs (4),
+.IR llmfs (4),
+.IR worktopfs (4),
+.IR camfs (4),
+.IR registry (4),
+.IR audio (3)

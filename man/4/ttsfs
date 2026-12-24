@@ -1,0 +1,176 @@
+.TH TTSFS 4
+.SH NAME
+ttsfs \- text-to-speech file system
+.SH SYNOPSIS
+.B ttsfs
+[
+.B -D
+] [
+.BI -m " mntpt"
+] [
+.BI -p " piper"
+] [
+.BI -M " model"
+]
+.PP
+.B /n/tts/ctl
+.br
+.B /n/tts/clone
+.br
+.B /n/tts/text
+.br
+.B /n/tts/audio
+.br
+.BI /n/tts/ n /ctl
+.br
+.BI /n/tts/ n /text
+.br
+.BI /n/tts/ n /audio
+.SH DESCRIPTION
+.I Ttsfs
+serves a Styx file system providing text-to-speech synthesis backed by
+the host
+.B piper
+engine invoked through
+.IR cmd (3)
+.RB ( #C/cmd )
+with
+.BR --output-raw .
+Generated audio is 22050 Hz, 16-bit signed little-endian mono PCM
+.RB ( s16le ),
+matching the format expected by
+.IR audio (3)
+and Pico W audio nodes.
+.PP
+Without
+.BR -m ,
+.I ttsfs
+serves Styx on file descriptor 0, suitable for mounting with
+.B "mount -A -c {ttsfs} /n/tts"
+or exporting via
+.IR listen (1)
+or
+.IR regstyxlisten (8).
+With
+.BI -m " mntpt" ,
+.I ttsfs
+mounts itself on
+.IR mntpt .
+.PP
+Options:
+.TP
+.B -D
+Enable Styx server protocol tracing.
+.TP
+.BI -m " mntpt"
+Mount the file tree on
+.I mntpt
+instead of serving on file descriptor 0.
+.TP
+.BI -p " piper"
+Path to the host
+.B piper
+executable (default
+.BR /home/caerwyn/.local/bin/piper ).
+.TP
+.BI -M " model"
+Path to the Piper ONNX voice model. If empty, the default voice
+configured in the wrapper script is used.
+.PP
+The root directory exposes:
+.TP
+.B ctl
+Read to inspect the active
+.B piper
+binary, default
+.BR model ,
+and audio format parameters.
+Write
+.BI "model " path
+or
+.BI "piper " path
+to change defaults for subsequent sessions.
+.TP
+.B clone
+Opening and reading
+.B clone
+allocates a new numbered session directory and returns its decimal
+session id
+.IR n .
+.TP
+.B text
+One-shot shortcut for session
+.BR 0/text .
+.TP
+.B audio
+One-shot shortcut for session
+.BR 0/audio .
+.PP
+Each numbered session directory
+.BI /n/tts/ n
+contains:
+.TP
+.B ctl
+Read to obtain the session id and state.
+Write
+.BI "model " path
+to override the voice model for this session, or
+.B reset
+to clear buffered text and cached PCM audio.
+.TP
+.B text
+Write UTF-8 text to synthesize. A write starting at offset 0 replaces
+the session text and marks the audio buffer dirty; subsequent writes
+append.
+.TP
+.B audio
+Read-only. The first read after
+.B text
+is written runs
+.B piper
+synchronously and caches the resulting raw PCM bytes so sequential
+reads stream the full waveform cleanly until EOF.
+.SH EXAMPLES
+Mount locally and speak through an audio device mounted at
+.BR /n/audio :
+.IP
+.EX
+mount -A -c {ttsfs} /n/tts
+echo -n 'Hello from Inferno.' > /n/tts/text
+cat /n/tts/audio > /n/audio/audio
+.EE
+.PP
+Export over TCP and register in
+.IR registry (4):
+.IP
+.EX
+mount -A -c {ttsfs} /n/tts
+listen -A -v tcp!*!6670 {export /n/tts &}
+echo 'tcp!192.168.0.201!6670 resource tts proto styx auth none rate 22050 chans 1 bits 16 enc pcm persist 1' > /mnt/registry/new
+.EE
+.SH FILES
+.TF /n/tts/\fIn\fB/audio
+.TP
+.B /n/tts/ctl
+Global configuration file.
+.TP
+.B /n/tts/clone
+Session allocator.
+.TP
+.B /n/tts/text
+Default session (0) input text.
+.TP
+.B /n/tts/audio
+Default session (0) synthesized PCM audio.
+.TP
+.BI /n/tts/ n /{ctl,text,audio}
+Per-session control, text, and audio files.
+.SH SOURCE
+.B /appl/cmd/ttsfs.b
+.SH "SEE ALSO"
+.IR sttfs (4),
+.IR voice (1),
+.IR audio (3),
+.IR cmd (3),
+.IR registry (4),
+.IR styxservers (2)

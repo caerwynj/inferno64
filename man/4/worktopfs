@@ -1,0 +1,203 @@
+.TH WORKTOPFS 4
+.SH NAME
+worktopfs \- retained-mode projector overlay file system
+.SH SYNOPSIS
+.B worktopfs
+.PP
+.B /n/worktop/ctl
+.br
+.B /n/worktop/info
+.SH DESCRIPTION
+.I Worktopfs
+serves a Styx file system providing a retained-mode 2D graphics canvas
+rendered directly onto the host node's local
+.IR draw (3)
+display (typically a wall or tabletop projector launched fullscreen with
+.B EMU_FULLSCREEN=1
+and a pure black
+.B #000000
+background).
+It serves Styx on file descriptor 0 and is normally exported via
+.IR regstyxlisten (8)
+so remote agents and applications can project visual overlays over the
+network and verify them in a closed loop with
+.IR camfs (4).
+.PP
+The served directory contains two files:
+.TP
+.B info
+Read-only
+.RB ( 0444 ).
+Returns the canvas pixel dimensions, background color, active 3\(mu3
+homography matrix, object count, and one line per active graphic
+object:
+.IP
+.EX
+size 1360 768
+bg #000000
+homography 2614.76 -24.107 -1003.37 1.35659 1291.98 43.5373 -0.023707 -0.075725 1
+objects 2
+star1 arrow x1=0.49 y1=0.175 x2=0.443 y2=0.02 color=#ffdd00 width=6 pulse=1 norm=1
+star1_lbl text x=0.498 y=0.165 str='Star' color=#ffdd00 pulse=0 norm=1
+.EE
+.TP
+.B ctl
+Read-write
+.RB ( 0666 ).
+Reading
+.B ctl
+returns a concise summary of the accepted command syntax.
+Writing
+.B ctl
+applies one or more newline-separated scene commands (blank lines and
+lines beginning with
+.B #
+are ignored).
+Named graphic objects are updated idempotently in place when a command
+reuses an existing
+.BI id= name .
+Malformed commands, unknown keys, invalid numbers, invalid
+.B #RRGGBB
+colors, or unterminated strings fail the Styx
+.B write
+with a descriptive error string without disturbing the display.
+.SH COMMANDS
+The following commands are accepted on
+.BR ctl :
+.TP
+.B clear
+Remove all graphic objects from the scene.
+.TP
+.BI "del " id
+Remove the named object (aliases:
+.BR delete ,
+.BR rm ).
+.TP
+.BI "bg " #RRGGBB
+Set the canvas background color (default
+.BR #000000 ,
+recommended for projectors so unlit areas remain dark).
+.TP
+.BI "circle id=" id " x=" n " y=" n " r=" n " " "[color=#RRGGBB] [fill=#RRGGBB|none] [width=3] [pulse=0|1] [norm=0|1|1000]"
+Draw or update a circle/ring centered at
+.RI ( x , y )
+with radius
+.IR r .
+.TP
+.BI "arrow id=" id " x1=" n " y1=" n " x2=" n " y2=" n " " "[color=#RRGGBB] [width=4] [pulse=0|1] [norm=0|1|1000]"
+Draw or update a directional arrow from
+.RI ( x1 , y1 )
+pointing to
+.RI ( x2 , y2 ).
+.TP
+.BI "line id=" id " x1=" n " y1=" n " x2=" n " y2=" n " " "[color=#RRGGBB] [width=3] [pulse=0|1] [norm=0|1|1000]"
+Draw or update a line segment.
+.TP
+.BI "rect id=" id " x=" n " y=" n " w=" n " h=" n " " "[color=#RRGGBB] [fill=#RRGGBB|none] [width=3] [pulse=0|1] [norm=0|1|1000]"
+Draw or update a rectangle (also accepts
+.BI x1= " " y1= " " x2= " " y2=
+corner coordinates).
+.TP
+.BI "text id=" id " x=" n " y=" n " str=\(dq" text "\(dq " "[color=#RRGGBB] [bg=#RRGGBB|none] [font=/fonts/...] [pulse=0|1] [norm=0|1|1000]"
+Draw or update a text label. Default font is
+.BR /fonts/vera/verabd/verabd.20.font .
+.TP
+.BI "homography " "h00 h01 h02 h10 h11 h12 h20 h21 h22"
+.PD 0
+.TP
+.B "homography reset"
+.PD
+Load a 3\(mu3 projective transformation matrix mapping normalized
+camera coordinates into projector pixels, or reset to the default
+scale matrix.
+.TP
+.B "calibrate show"
+.PD 0
+.TP
+.B "calibrate clear"
+.PD
+Display or hide four corner registration targets
+.RB ( C0 \(en C3
+at 80-pixel margins) used to calibrate the camera-to-projector
+homography with
+.IR camfs (4).
+.SH COORDINATE MODES
+Each drawing command accepts an optional
+.B norm=
+parameter:
+.TP
+.B norm=0
+(Default.) Direct projector pixel coordinates
+.RI ( 0..W ,
+.IR 0..H ).
+.TP
+.B norm=1
+Normalized
+.B 0.0..1.0
+coordinates mapped through the active 3\(mu3
+.B homography
+matrix, allowing camera pixel detections
+.RI ( cx / cam_w ,
+.IR cy / cam_h )
+to project directly onto physical objects.
+.TP
+.B norm=1000
+Normalized
+.B 0..1000
+coordinates divided by 1000.0 before applying the homography.
+.PP
+Setting
+.B pulse=1
+animates the object at roughly 20 Hz; when no object has
+.BR pulse=1 ,
+the server remains idle between
+.B ctl
+writes.
+.SH EXAMPLES
+Start fullscreen on a projector node and register in
+.IR registry (4):
+.IP
+.EX
+DISPLAY=:0 EMU_FULLSCREEN=1 emu -g1360x768 /dis/sh.dis -c '
+    mount -A tcp!192.168.0.201!6675 /mnt/registry
+    grid/regstyxlisten -A -s -t -v \e
+        -r resource projector -r service worktop \e
+        -r size 1360x768 -r proto styx -r auth none \e
+        -r sysname camera tcp!192.168.0.25!6668 worktopfs
+'
+.EE
+.PP
+Mount from another node and draw overlays (note single quotes in
+.IR sh (1)
+around strings containing
+.B =
+or
+.BR # ):
+.IP
+.EX
+mkdir -p /n/worktop
+mount -A tcp!192.168.0.25!6668 /n/worktop
+echo 'clear' > /n/worktop/ctl
+echo 'circle id=c1 x=680 y=384 r=120 color=#00ff88 width=5 pulse=1' > /n/worktop/ctl
+echo 'text id=t1 x=540 y=150 str="CLAW ONLINE" color=#00ff88 bg=none' > /n/worktop/ctl
+cat /n/worktop/info
+.EE
+.SH FILES
+.TF /n/worktop/info
+.TP
+.B /n/worktop/ctl
+Scene command input (write) and syntax summary (read).
+.TP
+.B /n/worktop/info
+Canvas dimensions, background, homography, and active object list.
+.TP
+.B /lib/agent/worktop.md
+Extended agent guide including homography calibration procedure.
+.SH SOURCE
+.B /appl/cmd/worktopfs.b
+.SH "SEE ALSO"
+.IR camfs (4),
+.IR draw (3),
+.IR registry (4),
+.IR claw (1),
+.IR styxservers (2)

@@ -1,0 +1,121 @@
+.TH CAMFS 4
+.SH NAME
+camfs \- camera frame-capture file system
+.SH SYNOPSIS
+.B camfs
+.PP
+.B /n/camera/image.jpg
+.br
+.B /n/camera/ctl
+.SH DESCRIPTION
+.I Camfs
+serves a Styx file system exposing a V4L2 camera device (such as a USB
+webcam on
+.BR /dev/video0 )
+as a single live JPEG image file and a control file.
+It serves Styx on file descriptor 0 and is normally started under
+.IR regstyxlisten (8)
+or
+.IR listen (1)
+so any node on the Inferno network can mount and inspect the camera
+feed.
+.PP
+The served directory contains two files:
+.TP
+.B image.jpg
+Read-only
+.RB ( 0444 ).
+Every
+.B open
+triggers a fresh JPEG frame capture from the configured V4L2 device
+via
+.IR cmd (3)
+and
+.BR v4l2-ctl ,
+trims trailing zero-padding, and normalizes the frame to include a
+standard JFIF 1.01 APP0 header compatible with
+.IR view (1),
+.IR readjpg (2),
+browsers, and vision models.
+Concurrent opens are serialized internally so multiple clients never
+encounter
+.B EBUSY
+on the underlying video device.
+.TP
+.B ctl
+Read-write
+.RB ( 0664 ).
+Reading
+.B ctl
+returns the current capture settings, one per line:
+.IP
+.EX
+device /dev/video0
+size 1920x1080
+skip 5
+.EE
+.IP
+Writing to
+.B ctl
+updates capture settings on the fly:
+.RS
+.TP
+.BI "device " path
+Set the host V4L2 video device (default
+.BR /dev/video0 ).
+.TP
+.BI "size " WxH
+Set the capture resolution in pixels (default
+.BR 1920x1080 ;
+supports MJPG modes offered by the camera, e.g.
+.BR 1280x720 ,
+.BR 2048x1536 ).
+.TP
+.BI "skip " n
+Number of warm-up frames skipped before capturing the output frame
+(default
+.BR 5 )
+to let auto-exposure and white balance settle.
+.RE
+.SH EXAMPLES
+Export and register a camera service on a node with a webcam:
+.IP
+.EX
+mount -A tcp!192.168.0.201!6675 /mnt/registry
+grid/regstyxlisten -A -t -v \e
+    -r resource camera -r proto styx -r auth none \e
+    -r sysname camera -r model c930e -r file image.jpg \e
+    tcp!192.168.0.25!6666 camfs
+.EE
+.PP
+Mount from another node and capture a snapshot:
+.IP
+.EX
+mkdir -p /n/camera
+mount -A tcp!192.168.0.25!6666 /n/camera
+cat /n/camera/ctl
+cat /n/camera/image.jpg > /tmp/snap.jpg
+.EE
+.PP
+Note: use redirection
+.RB ( "cat ... > /tmp/snap.jpg" )
+or remove the destination before copying, because
+.B image.jpg
+has read-only mode
+.BR 0444 .
+.SH FILES
+.TF /n/camera/image.jpg
+.TP
+.B /n/camera/image.jpg
+Live captured JPEG frame (fresh capture on each open).
+.TP
+.B /n/camera/ctl
+Camera device, resolution, and frame-skip configuration.
+.SH SOURCE
+.B /appl/cmd/camfs.b
+.SH "SEE ALSO"
+.IR worktopfs (4),
+.IR registry (4),
+.IR cmd (3),
+.IR view (1),
+.IR styxservers (2)

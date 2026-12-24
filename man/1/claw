@@ -1,0 +1,257 @@
+.TH CLAW 1
+.SH NAME
+claw \- minimal FreeHand-style Inferno agent with SQLite3 transcript log
+.SH SYNOPSIS
+.B claw
+[
+.B -q
+] [
+.BI -d " dbpath"
+] [
+.I conn
+]
+.SH DESCRIPTION
+.I Claw
+is a minimal Limbo-native agent running inside Inferno OS, modelled
+after Microsoft Research's FreeHand architecture: a single
+.B shell
+tool over the live 9P namespace, a concise descriptive runtime prompt,
+self-managed live context, a turn-by-turn resource meter, and
+persistent SQLite3 + FTS5 transcript logging via the built-in
+.B $Sqlite
+module.
+.PP
+The model is reached through
+.IR llmfs (4)
+mounted at
+.BR /n/llm .
+If
+.I conn
+is supplied it attaches to an existing numeric connection under
+.BR /n/llm ;
+otherwise
+.I claw
+opens and reads
+.B /n/llm/clone
+to allocate a fresh session.
+At startup,
+.I claw
+reads
+.B /n/llm/info
+to obtain
+.BR model ,
+.BR context_length ,
+.BR pricing_prompt ,
+and
+.BR pricing_completion ,
+discovers optional markdown capability guides under
+.B /lib/claw/skills/
+(or
+.BR ./skills/ ),
+and opens the SQLite3 transcript database.
+.PP
+When
+.BI /n/llm/ conn /tools
+and
+.BI /n/llm/ conn /messages
+are present (standard
+.IR llmfs (4)),
+.I claw
+uses native structured multi-turn chat and function calling;
+otherwise it falls back to single-file
+.BI /n/llm/ conn /data
+mode.
+.PP
+Options:
+.TP
+.B -q
+Quiet / voice-pipe mode (used by
+.IR voice (1)).
+Suppresses interactive prompts, sends trace and meter lines to
+standard error, adds concise plain-speech guidance to the system
+prompt, and writes only the final assistant response followed by
+.B <<<CLAW_END>>>
+to standard output.
+.TP
+.BI -d " dbpath"
+Path in the Inferno namespace for the SQLite3 transcript database
+(default
+.BR transcript.db ).
+May reside on local storage or a mounted 9P/Styx file system.
+.SS Single tool
+.I Claw
+exposes only one tool to the model:
+.TP
+.B shell
+Execute an Inferno
+.IR sh (1)
+.I command
+in the current 9P namespace and return combined standard output and
+standard error, with an optional
+.I timeout
+in seconds (0 means no timeout).
+Because every Inferno service and device
+.RB ( /mnt/registry ,
+.BR /n/worktop ,
+.BR /n/camera ,
+.BR /n/audio ,
+.BR /n/tts ,
+.BR /n/stt ,
+.BR /n/llm ,
+.BR /lib/claw/skills/*.md ,
+.BR /man )
+is a file, all inspection, editing, device control, and transcript
+queries compose directly through
+.IR sh (1).
+.SS Self-managed context and meter
+Live conversation turns reside as numbered directories under
+.BI /n/llm/ conn /messages/ .
+Rather than silently discarding history,
+.I claw
+exposes the directory path and appends a compact meter to every tool
+result:
+.IP
+.EX
+[meter: turns=5 ctx=~791/1047576 (0%) cost=~$0.00018 elapsed=2.8s]
+.EE
+.PP
+The model may inspect or prune its own context at any time via
+.B shell
+using
+.BI "rm /n/llm/" conn "/messages/" n
+or
+.BI "echo 'trim keep " k "' > /n/llm/" conn /ctl .
+.SS SQLite3 + FTS5 transcript log
+Every session and turn is recorded in
+.I dbpath
+using
+.B $Sqlite
+with three objects:
+.TP
+.B sessions
+Columns:
+.BR id ,
+.BR started_ms ,
+.BR model ,
+.BR llmconn ,
+.BR mode .
+.TP
+.B turns
+Columns:
+.BR id ,
+.BR session_id ,
+.BR turn_index ,
+.BR ts_ms ,
+.BR role ,
+.BR content ,
+.BR tool_calls ,
+.BR tool_call_id ,
+.BR finish_reason ,
+.BR elapsed_ms ,
+.BR est_tokens ,
+.BR est_cost .
+.TP
+.B turns_fts
+External-content FTS5 virtual table over
+.RB ( role ", " content ", " tool_calls )
+kept in sync by an
+.B "AFTER INSERT"
+trigger
+.RB ( turns_ai ),
+enabling full-text search across sessions with
+.B sql
+or
+.BR sqlite .
+.SS Interactive input
+Plain lines are sent to the model as user turns.
+Special inputs:
+.TP 12
+.BI ! cmd
+Run
+.I cmd
+locally under
+.IR sh (1)
+without involving the model.
+.TP
+.B /reset
+Reset server-side
+.IR llmfs (4)
+history and re-initialize the system prompt and tool schema.
+.TP
+.BI / skill " [args]"
+Inject the body of a
+.B user-invocable
+skill from
+.B /lib/claw/skills/
+into the next user turn.
+.TP
+.B exit
+.PD 0
+.TP
+.B quit
+.PD
+Close the SQLite database and exit.
+.SH EXAMPLES
+Start an interactive session with a custom SQLite transcript path:
+.IP
+.EX
+claw -d /tmp/claw.db
+.EE
+.PP
+Search past transcript turns using FTS5:
+.IP
+.EX
+sql /tmp/claw.db "SELECT rowid, role, snippet(turns_fts, 1, '[', ']', '...', 10) FROM turns_fts WHERE turns_fts MATCH 'worktop' ORDER BY bm25(turns_fts)"
+.EE
+.PP
+Run a single non-interactive voice-mode query:
+.IP
+.EX
+echo 'Count services in /mnt/registry/index.' | claw -q
+.EE
+.SH FILES
+.TF /lib/claw/skills/*.md
+.TP
+.B /lib/claw/SOUL.md
+.PD 0
+.TP
+.B ./SOUL.md
+.PD
+Minimal system prompt (first match wins; built-in fallback if absent).
+.TP
+.B /lib/claw/skills/*.md
+Optional reference guides indexed in the prompt and readable with
+.IR cat (1)
+or
+.BI / skill .
+.TP
+.B transcript.db
+Default SQLite3 + FTS5 transcript database (overridden with
+.BR -d ).
+.TP
+.B /n/llm
+Mounted
+.IR llmfs (4)
+service.
+.SH SOURCE
+.B claw.b
+(in
+.BR limbo-claw )
+.SH "SEE ALSO"
+.IR agent (1),
+.IR voice (1),
+.IR llmfs (4),
+.IR worktopfs (4),
+.IR camfs (4),
+.IR ttsfs (4),
+.IR sttfs (4),
+.IR sh (1)
+.SH BUGS
+A
+.B shell
+call that exceeds its
+.I timeout
+is abandoned rather than killed; the child process continues until it
+exits on its own.
+Token counts and costs in the meter are character-based estimates
+.RI ( chars / 4).
