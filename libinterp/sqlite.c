@@ -41,6 +41,197 @@ sqlitemodinit(void)
 	builtinmod("$Sqlite", Sqlitemodtab, Sqlitemodlen);
 }
 
+/*
+ * Inferno namespace VFS helpers called by sqlite3.c under SQLITE_OS_INFERNO.
+ * Every k* syscall runs with release()/acquire() around it so emu's Dis VM
+ * lock is released while blocking on 9P / Styx / kernel I/O.
+ */
+int
+inf_open(const char *path, int omode, int create, int excl)
+{
+	int fd;
+
+	release();
+	if(create){
+		if(excl){
+			Dir *d = kdirstat((char*)path);
+			if(d != nil){
+				free(d);
+				acquire();
+				return -2; /* EEXIST */
+			}
+			fd = kcreate((char*)path, omode, 0666);
+		}else{
+			fd = kopen((char*)path, omode);
+			if(fd < 0)
+				fd = kcreate((char*)path, omode, 0666);
+		}
+	}else{
+		fd = kopen((char*)path, omode);
+	}
+	acquire();
+	return fd;
+}
+
+int
+inf_close(int fd)
+{
+	int r;
+	release();
+	r = kclose(fd);
+	acquire();
+	return r;
+}
+
+int
+inf_read(int fd, void *buf, int n)
+{
+	int r;
+	release();
+	r = kread(fd, buf, n);
+	acquire();
+	return r;
+}
+
+int
+inf_write(int fd, const void *buf, int n)
+{
+	int r;
+	release();
+	r = kwrite(fd, (void*)buf, n);
+	acquire();
+	return r;
+}
+
+int
+inf_pread(int fd, void *buf, int n, vlong off)
+{
+	int r;
+	release();
+	r = kpread(fd, buf, n, off);
+	acquire();
+	return r;
+}
+
+int
+inf_pwrite(int fd, const void *buf, int n, vlong off)
+{
+	int r;
+	release();
+	r = kpwrite(fd, (void*)buf, n, off);
+	acquire();
+	return r;
+}
+
+int
+inf_stat_info(const char *path, vlong *size, uvlong *ino, ulong *dev, ulong *mtime, int *isdir)
+{
+	Dir *d;
+	release();
+	d = kdirstat((char*)path);
+	acquire();
+	if(d == nil)
+		return -1;
+	*size = d->length;
+	*ino = d->qid.path;
+	*dev = (ulong)d->type ^ ((ulong)d->dev << 8);
+	*mtime = d->mtime;
+	*isdir = (d->mode & DMDIR) ? 1 : 0;
+	free(d);
+	return 0;
+}
+
+int
+inf_fstat_info(int fd, vlong *size, uvlong *ino, ulong *dev, ulong *mtime, int *isdir)
+{
+	Dir *d;
+	release();
+	d = kdirfstat(fd);
+	acquire();
+	if(d == nil)
+		return -1;
+	*size = d->length;
+	*ino = d->qid.path;
+	*dev = (ulong)d->type ^ ((ulong)d->dev << 8);
+	*mtime = d->mtime;
+	*isdir = (d->mode & DMDIR) ? 1 : 0;
+	free(d);
+	return 0;
+}
+
+int
+inf_access(const char *path)
+{
+	Dir *d;
+	release();
+	d = kdirstat((char*)path);
+	acquire();
+	if(d == nil)
+		return -1;
+	free(d);
+	return 0;
+}
+
+int
+inf_getcwd(char *buf, int n)
+{
+	int fd;
+	char *p;
+	release();
+	fd = kopen(".", OREAD);
+	p = nil;
+	if(fd >= 0){
+		p = kfd2path(fd);
+		kclose(fd);
+	}
+	acquire();
+	if(p == nil){
+		if(n > 1){
+			buf[0] = '/';
+			buf[1] = '\0';
+		}
+		return 0;
+	}
+	strecpy(buf, buf + n, p);
+	free(p);
+	return 0;
+}
+
+int
+inf_ftruncate(int fd, vlong sz)
+{
+	Dir d;
+	int r;
+	nulldir(&d);
+	d.length = sz;
+	release();
+	r = kdirfwstat(fd, &d);
+	acquire();
+	return r < 0 ? -1 : 0;
+}
+
+int
+inf_unlink(const char *path)
+{
+	int r;
+	release();
+	r = kremove((char*)path);
+	acquire();
+	return r < 0 ? -1 : 0;
+}
+
+int
+inf_mkdir(const char *path)
+{
+	int fd;
+	release();
+	fd = kcreate((char*)path, OREAD, DMDIR | 0755);
+	if(fd >= 0)
+		kclose(fd);
+	acquire();
+	return fd < 0 ? -1 : 0;
+}
+
 void
 Sqlite_open(void *fp)
 {
@@ -131,7 +322,7 @@ Sqlite_bind_text(void *fp)
 
 	f = fp;
 	stmt = checktype(f->stmt, TSqlite_Stmt, exBadStmt, 0);
-	*f->ret = sqlite3_bind_text(stmt->stmt, f->n, string2c(f->v), -1, NULL);
+	*f->ret = sqlite3_bind_text(stmt->stmt, f->n, string2c(f->v), -1, SQLITE_TRANSIENT);
 }
 
 void
@@ -176,8 +367,11 @@ Sqlite_column_text(void *fp)
 
 	f = fp;
 	stmt = checktype(f->stmt, TSqlite_Stmt, exBadStmt, 0);
-	text = sqlite3_column_text(stmt->stmt, f->col);
-	*f->ret = c2string(text, strlen(text));
+	text = (char*)sqlite3_column_text(stmt->stmt, f->col);
+	if(text == nil)
+		*f->ret = H;
+	else
+		*f->ret = c2string(text, strlen(text));
 }
 
 void

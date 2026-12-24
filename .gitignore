@@ -371,5 +371,7 @@ lib/dict
 lib/sshkeys
 orkey
 transcript.log
+transcript.db
+transcript.json
 ipicow
 ipico

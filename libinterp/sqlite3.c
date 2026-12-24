@@ -39420,6 +39420,21 @@ SQLITE_PRIVATE int sqlite3KvvfsInit(void){
 # ifndef SQLITE_DEFAULT_UNIX_VFS
 #  define SQLITE_DEFAULT_UNIX_VFS "inferno"
 # endif
+# ifndef SQLITE_NO_SYNC
+#  define SQLITE_NO_SYNC 1
+# endif
+# ifndef SQLITE_MAX_MMAP_SIZE
+#  define SQLITE_MAX_MMAP_SIZE 0
+# endif
+# undef HAVE_FCHMOD
+# undef HAVE_FCHOWN
+# undef HAVE_MREMAP
+# define HAVE_MREMAP 0
+# undef HAVE_POSIX_FALLOCATE
+# define HAVE_POSIX_FALLOCATE 0
+# undef HAVE_READLINK
+# define USE_PREAD 1
+# undef USE_PREAD64
 #else /* !SQLITE_WASI */
 # ifndef HAVE_FCHMOD
 #  define HAVE_FCHMOD 1
@@ -39646,18 +39661,32 @@ static int posixOpen(const char *zFile, int flags, int mode){
 #endif
 
 /*
-** Inferno file I/O wrappers.
+** Inferno namespace VFS wrappers.
 **
-** These map SQLite's unix VFS syscalls to libopen/libread/libwrite/libclose
-** as provided by Inferno's emu/port/discall.c.
+** Implemented in libinterp/sqlite.c on top of emu's k* namespace syscalls
+** (kopen/kcreate/kread/kpread/kwrite/kpwrite/kclose/kdirstat/kdirfstat/
+** kdirfwstat/kremove/kfd2path) so SQLite operates on any path in the
+** Inferno 9P namespace (local files, /tmp, remote Styx mounts, unions).
 */
-extern int libopen(char *name, int omode);
-extern int libread(int fd, void *buf, int n);
-extern int libwrite(int fd, void *buf, int n);
-extern int libclose(int fd);
+extern int inf_open(const char *path, int omode, int create, int excl);
+extern int inf_close(int fd);
+extern int inf_read(int fd, void *buf, int n);
+extern int inf_write(int fd, const void *buf, int n);
+extern int inf_pread(int fd, void *buf, int n, long long off);
+extern int inf_pwrite(int fd, const void *buf, int n, long long off);
+extern int inf_stat_info(const char *path, long long *size, unsigned long long *ino, unsigned long *dev, unsigned long *mtime, int *isdir);
+extern int inf_fstat_info(int fd, long long *size, unsigned long long *ino, unsigned long *dev, unsigned long *mtime, int *isdir);
+extern int inf_access(const char *path);
+extern int inf_getcwd(char *buf, int n);
+extern int inf_ftruncate(int fd, long long sz);
+extern int inf_unlink(const char *path);
+extern int inf_mkdir(const char *path);
 
 static int infernoOpen(const char *zFile, int flags, int mode){
   int omode = 0;
+  int docreat = 0;
+  int doexcl = 0;
+  int fd;
   UNUSED_PARAMETER(mode);
   switch( flags & O_ACCMODE ){
     case O_WRONLY: omode = OWRITE; break;
@@ -39671,25 +39700,139 @@ static int infernoOpen(const char *zFile, int flags, int mode){
 #ifdef O_CLOEXEC
   if( flags & O_CLOEXEC ) omode |= OCEXEC;
 #endif
-#ifdef O_EXCL
-  if( flags & O_EXCL )    omode |= OEXCL;
+#ifdef O_CREAT
+  if( flags & O_CREAT )   docreat = 1;
 #endif
-  /* Inferno open(2) does not create files; ignore O_CREAT here. */
-  return libopen((char *)zFile, omode);
+#ifdef O_EXCL
+  if( flags & O_EXCL )    doexcl = 1;
+#endif
+  fd = inf_open(zFile, omode, docreat, doexcl);
+  if( fd == -2 ){
+    errno = EEXIST;
+    return -1;
+  }
+  if( fd < 0 ){
+    errno = ENOENT;
+    return -1;
+  }
+  return fd;
 }
 
 static ssize_t infernoRead(int fd, void *buf, size_t n){
+  int r;
   if( n>INT_MAX ) n = INT_MAX;
-  return (ssize_t)libread(fd, buf, (int)n);
+  r = inf_read(fd, buf, (int)n);
+  if( r < 0 ) errno = EIO;
+  return (ssize_t)r;
 }
 
 static ssize_t infernoWrite(int fd, const void *buf, size_t n){
+  int r;
   if( n>INT_MAX ) n = INT_MAX;
-  return (ssize_t)libwrite(fd, (void *)buf, (int)n);
+  r = inf_write(fd, buf, (int)n);
+  if( r < 0 ) errno = EIO;
+  return (ssize_t)r;
+}
+
+static ssize_t infernoPread(int fd, void *buf, size_t n, off_t off){
+  int r;
+  if( n>INT_MAX ) n = INT_MAX;
+  r = inf_pread(fd, buf, (int)n, (long long)off);
+  if( r < 0 ) errno = EIO;
+  return (ssize_t)r;
+}
+
+static ssize_t infernoPwrite(int fd, const void *buf, size_t n, off_t off){
+  int r;
+  if( n>INT_MAX ) n = INT_MAX;
+  r = inf_pwrite(fd, buf, (int)n, (long long)off);
+  if( r < 0 ) errno = EIO;
+  return (ssize_t)r;
 }
 
 static int infernoClose(int fd){
-  return libclose(fd);
+  return inf_close(fd);
+}
+
+static int infernoFillStat(struct stat *st, long long size, unsigned long long ino, unsigned long dev, unsigned long mtime, int isdir){
+  memset(st, 0, sizeof(*st));
+  st->st_size = (off_t)size;
+  st->st_ino = (ino_t)ino;
+  st->st_dev = (dev_t)dev;
+  st->st_mtime = (time_t)mtime;
+  st->st_nlink = 1;
+  st->st_mode = isdir ? (S_IFDIR | 0755) : (S_IFREG | 0644);
+  return 0;
+}
+
+static int infernoStat(const char *path, struct stat *st){
+  long long size = 0;
+  unsigned long long ino = 0;
+  unsigned long dev = 0, mtime = 0;
+  int isdir = 0;
+  if( inf_stat_info(path, &size, &ino, &dev, &mtime, &isdir) < 0 ){
+    errno = ENOENT;
+    return -1;
+  }
+  return infernoFillStat(st, size, ino, dev, mtime, isdir);
+}
+
+static int infernoFstat(int fd, struct stat *st){
+  long long size = 0;
+  unsigned long long ino = 0;
+  unsigned long dev = 0, mtime = 0;
+  int isdir = 0;
+  if( inf_fstat_info(fd, &size, &ino, &dev, &mtime, &isdir) < 0 ){
+    errno = EBADF;
+    return -1;
+  }
+  return infernoFillStat(st, size, ino, dev, mtime, isdir);
+}
+
+static int infernoAccess(const char *path, int amode){
+  UNUSED_PARAMETER(amode);
+  if( inf_access(path) < 0 ){
+    errno = ENOENT;
+    return -1;
+  }
+  return 0;
+}
+
+static char *infernoGetcwd(char *buf, size_t sz){
+  if( buf == 0 || sz == 0 ) return 0;
+  inf_getcwd(buf, (int)sz);
+  return buf;
+}
+
+static int infernoFtruncate(int fd, off_t sz){
+  if( inf_ftruncate(fd, (long long)sz) < 0 ){
+    errno = EIO;
+    return -1;
+  }
+  return 0;
+}
+
+static int infernoFcntl(int fd, int cmd, ...){
+  UNUSED_PARAMETER(fd);
+  UNUSED_PARAMETER(cmd);
+  return 0;
+}
+
+static int infernoUnlink(const char *path){
+  if( inf_unlink(path) < 0 ){
+    errno = ENOENT;
+    return -1;
+  }
+  return 0;
+}
+
+static int infernoMkdir(const char *path, mode_t mode){
+  UNUSED_PARAMETER(mode);
+  if( inf_mkdir(path) < 0 ){
+    errno = EIO;
+    return -1;
+  }
+  return 0;
 }
 #endif
 
@@ -39722,13 +39865,25 @@ static struct unix_syscall {
 #endif
 #define osClose     ((int(*)(int))aSyscall[1].pCurrent)
 
+#if defined(SQLITE_OS_INFERNO)
+  { "access",       (sqlite3_syscall_ptr)infernoAccess, 0 },
+#else
   { "access",       (sqlite3_syscall_ptr)access,     0  },
+#endif
 #define osAccess    ((int(*)(const char*,int))aSyscall[2].pCurrent)
 
+#if defined(SQLITE_OS_INFERNO)
+  { "getcwd",       (sqlite3_syscall_ptr)infernoGetcwd, 0 },
+#else
   { "getcwd",       (sqlite3_syscall_ptr)getcwd,     0  },
+#endif
 #define osGetcwd    ((char*(*)(char*,size_t))aSyscall[3].pCurrent)
 
+#if defined(SQLITE_OS_INFERNO)
+  { "stat",         (sqlite3_syscall_ptr)infernoStat, 0 },
+#else
   { "stat",         (sqlite3_syscall_ptr)stat,       0  },
+#endif
 #define osStat      ((int(*)(const char*,struct stat*))aSyscall[4].pCurrent)
 
 /*
@@ -39740,15 +39895,26 @@ static struct unix_syscall {
 #ifdef __DJGPP__
   { "fstat",        0,                 0  },
 #define osFstat(a,b,c)    0
+#elif defined(SQLITE_OS_INFERNO)
+  { "fstat",        (sqlite3_syscall_ptr)infernoFstat, 0 },
+#define osFstat     ((int(*)(int,struct stat*))aSyscall[5].pCurrent)
 #else
   { "fstat",        (sqlite3_syscall_ptr)fstat,      0  },
 #define osFstat     ((int(*)(int,struct stat*))aSyscall[5].pCurrent)
 #endif
 
+#if defined(SQLITE_OS_INFERNO)
+  { "ftruncate",    (sqlite3_syscall_ptr)infernoFtruncate, 0 },
+#else
   { "ftruncate",    (sqlite3_syscall_ptr)ftruncate,  0  },
+#endif
 #define osFtruncate ((int(*)(int,off_t))aSyscall[6].pCurrent)
 
+#if defined(SQLITE_OS_INFERNO)
+  { "fcntl",        (sqlite3_syscall_ptr)infernoFcntl, 0 },
+#else
   { "fcntl",        (sqlite3_syscall_ptr)fcntl,      0  },
+#endif
 #define osFcntl     ((int(*)(int,int,...))aSyscall[7].pCurrent)
 
 #if defined(SQLITE_OS_INFERNO)
@@ -39758,14 +39924,16 @@ static struct unix_syscall {
 #endif
 #define osRead      ((ssize_t(*)(int,void*,size_t))aSyscall[8].pCurrent)
 
-#if defined(USE_PREAD) || SQLITE_ENABLE_LOCKING_STYLE
+#if defined(SQLITE_OS_INFERNO)
+  { "pread",        (sqlite3_syscall_ptr)infernoPread, 0 },
+#elif defined(USE_PREAD) || SQLITE_ENABLE_LOCKING_STYLE
   { "pread",        (sqlite3_syscall_ptr)pread,      0  },
 #else
   { "pread",        (sqlite3_syscall_ptr)0,          0  },
 #endif
 #define osPread     ((ssize_t(*)(int,void*,size_t,off_t))aSyscall[9].pCurrent)
 
-#if defined(USE_PREAD64)
+#if defined(USE_PREAD64) && !defined(SQLITE_OS_INFERNO)
   { "pread64",      (sqlite3_syscall_ptr)pread64,    0  },
 #else
   { "pread64",      (sqlite3_syscall_ptr)0,          0  },
@@ -39779,7 +39947,9 @@ static struct unix_syscall {
 #endif
 #define osWrite     ((ssize_t(*)(int,const void*,size_t))aSyscall[11].pCurrent)
 
-#if defined(USE_PREAD) || SQLITE_ENABLE_LOCKING_STYLE
+#if defined(SQLITE_OS_INFERNO)
+  { "pwrite",       (sqlite3_syscall_ptr)infernoPwrite, 0 },
+#elif defined(USE_PREAD) || SQLITE_ENABLE_LOCKING_STYLE
   { "pwrite",       (sqlite3_syscall_ptr)pwrite,     0  },
 #else
   { "pwrite",       (sqlite3_syscall_ptr)0,          0  },
@@ -39787,7 +39957,7 @@ static struct unix_syscall {
 #define osPwrite    ((ssize_t(*)(int,const void*,size_t,off_t))\
                     aSyscall[12].pCurrent)
 
-#if defined(USE_PREAD64)
+#if defined(USE_PREAD64) && !defined(SQLITE_OS_INFERNO)
   { "pwrite64",     (sqlite3_syscall_ptr)pwrite64,   0  },
 #else
   { "pwrite64",     (sqlite3_syscall_ptr)0,          0  },
@@ -39810,16 +39980,28 @@ static struct unix_syscall {
 #endif
 #define osFallocate ((int(*)(int,off_t,off_t))aSyscall[15].pCurrent)
 
+#if defined(SQLITE_OS_INFERNO)
+  { "unlink",       (sqlite3_syscall_ptr)infernoUnlink,    0 },
+#else
   { "unlink",       (sqlite3_syscall_ptr)unlink,           0 },
+#endif
 #define osUnlink    ((int(*)(const char*))aSyscall[16].pCurrent)
 
   { "openDirectory",    (sqlite3_syscall_ptr)openDirectory,      0 },
 #define osOpenDirectory ((int(*)(const char*,int*))aSyscall[17].pCurrent)
 
+#if defined(SQLITE_OS_INFERNO)
+  { "mkdir",        (sqlite3_syscall_ptr)infernoMkdir,     0 },
+#else
   { "mkdir",        (sqlite3_syscall_ptr)mkdir,           0 },
+#endif
 #define osMkdir     ((int(*)(const char*,mode_t))aSyscall[18].pCurrent)
 
+#if defined(SQLITE_OS_INFERNO)
+  { "rmdir",        (sqlite3_syscall_ptr)infernoUnlink,    0 },
+#else
   { "rmdir",        (sqlite3_syscall_ptr)rmdir,           0 },
+#endif
 #define osRmdir     ((int(*)(const char*))aSyscall[19].pCurrent)
 
 #if defined(HAVE_FCHOWN)
@@ -39837,7 +40019,7 @@ static struct unix_syscall {
 #define osGeteuid   ((uid_t(*)(void))aSyscall[21].pCurrent)
 
 #if (!defined(SQLITE_OMIT_WAL) || SQLITE_MAX_MMAP_SIZE>0) \
-  && !defined(SQLITE_WASI)
+  && !defined(SQLITE_WASI) && !defined(SQLITE_OS_INFERNO)
   { "mmap",         (sqlite3_syscall_ptr)mmap,            0 },
 #else
   { "mmap",         (sqlite3_syscall_ptr)0,               0 },
@@ -39845,7 +40027,7 @@ static struct unix_syscall {
 #define osMmap ((void*(*)(void*,size_t,int,int,int,off_t))aSyscall[22].pCurrent)
 
 #if (!defined(SQLITE_OMIT_WAL) || SQLITE_MAX_MMAP_SIZE>0) \
-  && !defined(SQLITE_WASI)
+  && !defined(SQLITE_WASI) && !defined(SQLITE_OS_INFERNO)
   { "munmap",       (sqlite3_syscall_ptr)munmap,          0 },
 #else
   { "munmap",       (sqlite3_syscall_ptr)0,               0 },
@@ -39873,7 +40055,9 @@ static struct unix_syscall {
 #endif
 #define osReadlink ((ssize_t(*)(const char*,char*,size_t))aSyscall[26].pCurrent)
 
-#if defined(HAVE_LSTAT)
+#if defined(SQLITE_OS_INFERNO)
+  { "lstat",         (sqlite3_syscall_ptr)infernoStat,    0 },
+#elif defined(HAVE_LSTAT)
   { "lstat",         (sqlite3_syscall_ptr)lstat,          0 },
 #else
   { "lstat",         (sqlite3_syscall_ptr)0,              0 },

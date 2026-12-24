@@ -116,6 +116,8 @@ loader.$O:	loadermod.h
 freetype.$O:	freetypemod.h $ROOT/include/freetype.h
 math.$O:	$ROOT/include/mathi.h
 sqlite.$O:	sqlitemod.h
+sqlite3.$O:	sqlite3.c
+	$CC $CFLAGS -DSQLITE_OS_INFERNO -DSQLITE_ENABLE_FTS5 sqlite3.c
 tls.$O:		tlsmod.h runt.h
 
 das-spim.c:N:	das-mips.c
