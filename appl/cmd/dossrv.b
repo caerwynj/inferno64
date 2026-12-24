@@ -467,7 +467,7 @@ ropen(t: ref Tmsg.Open): ref Rmsg
 	return ref Rmsg.Open(t.tag, f.qid, Styx->MAXFDATA);
 }
 
-mkdentry(xf: ref Xfs, ndp: ref Dosptr, name: string, sname: string, islong: int, nattr: byte, start: array of byte, length: array of byte): int
+mkdentry(xf: ref Xfs, ndp: ref Dosptr, name: string, sname: string, islong: int, nattr: byte, start: int, length: array of byte): int
 {
 	ndp.p = getsect(xf, ndp.addr);
 	if(ndp.p == nil)
@@ -485,7 +485,7 @@ mkdentry(xf: ref Xfs, ndp: ref Dosptr, name: string, sname: string, islong: int,
 
 	nd.attr = nattr;
 	puttime(nd);
-	nd.start[0: ] = start[0: 2];
+	putstart(xf, nd, start);
 	nd.length[0: ] = length[0: 4];
 
 	if(islong)
@@ -612,8 +612,7 @@ rcreate(t: ref Tmsg.Create): ref Rmsg
 		nd.attr |= byte DRONLY;
 
 	puttime(nd);
-	nd.start[0] = byte start;
-	nd.start[1] = byte (start>>8);
+	putstart(f.xf, nd, start);
 
 	if(islong)
 		putname(sname[0:8]+"."+sname[8:11], nd);
@@ -802,10 +801,10 @@ rremove(t: ref Tmsg.Remove): ref Rmsg
 
 	if(f.ptr.paddr) {
 		puttime(pard);
+		parp.iobuf[f.ptr.poffset:] = Dosdir.Dd2arr(pard);
 		parp.flags |= BMOD;
 	}
 
-	parp.iobuf[f.ptr.poffset:] = Dosdir.Dd2arr(pard);
 	putsect(parp);
 	err := 0;
 	if(truncfile(f) < 0)
@@ -966,9 +965,7 @@ rwstat(t: ref Tmsg.Wstat): ref Rmsg
 		oaddr := dp.addr;
 		ooffset := dp.offset;
 		d := dpd;
-#		od := *d;
-		# start := getstart(f.xf, d);
-		start := d.start;
+		start := getstart(f.xf, d);
 		length := d.length;
 		attr := d.attr;
 
@@ -1103,16 +1100,18 @@ Dosbpb: adt {
 	clustsize: int;	# in sectors 
 	nresrv: int;	# sectors 
 	nfats: int;	# usually 2 
-	rootsize: int;	# number of entries 
+	rootsize: int;	# number of entries (FAT12/16)
 	volsize: int;	# in sectors 
 	mediadesc: int;
 	fatsize: int;	# in sectors 
 	fatclusters: int;
-	fatbits: int;	# 12 or 16 
-	fataddr: int; #big;	# sector number 
-	rootaddr: int; #big;
-	dataaddr: int; #big;
-	freeptr: int; #big;	# next free cluster candidate 
+	fatbits: int;	# 12, 16, or 32
+	isfat32: int;
+	rootclust: int;	# FAT32 root directory start cluster
+	fataddr: int;	# sector number 
+	rootaddr: int;
+	dataaddr: int;
+	freeptr: int;	# next free cluster candidate 
 };
 
 Dosdir: adt {
@@ -1146,6 +1145,9 @@ Asis, Clean, Clunk: con iota;
 FAT12: con byte 16r01;
 FAT16: con byte 16r04;
 FATHUGE: con byte 16r06;
+FAT32: con byte 16r0b;
+FAT32LBA: con byte 16r0c;
+FAT16LBA: con byte 16r0e;
 DMDDO: con 16r54;
 DRONLY: con 16r01;
 DHIDDEN: con 16r02;
@@ -1198,7 +1200,7 @@ dossetup()
 # make xf into a Dos file system... or die trying to.
 dosfs(xf: ref Xfs): int
 {
-	mbroffset := 0;
+	mbroffset := big 0;
 	i: int;
 	p: ref Iosect;
 
@@ -1209,7 +1211,7 @@ Dmddo:
 			if(p == nil)
 				return -1;
 
-			if((mbroffset == 0) && (p.iobuf[0] == byte 16re9))
+			if((mbroffset == big 0) && (p.iobuf[0] == byte 16re9))
 				break;
 			
 			# Check if the jump displacement (magic[1]) is too 
@@ -1242,7 +1244,7 @@ Dmddo:
 				# Real MBR is at lba 63. Unfortunately it starts
 				# with 16rE9, hence the check above against magic.
 				if(int p.iobuf[dp+4] == DMDDO) {
-					mbroffset = 63*Sectorsize;
+					mbroffset = big 63 * big Sectorsize;
 					putsect(p);
 					purgebuf(xf);
 					xf.offset += mbroffset;
@@ -1254,7 +1256,10 @@ Dmddo:
 				# (e.g. OS/2 BOOT MANAGER).
 				if(p.iobuf[dp+4] == FAT12 ||
 				   p.iobuf[dp+4] == FAT16 ||
-				   p.iobuf[dp+4] == FATHUGE)
+				   p.iobuf[dp+4] == FATHUGE ||
+				   p.iobuf[dp+4] == FAT32 ||
+				   p.iobuf[dp+4] == FAT32LBA ||
+				   p.iobuf[dp+4] == FAT16LBA)
 					break;
 				dp+=16;
 			}
@@ -1266,7 +1271,7 @@ Dmddo:
 				return -1;
 			}
 
-			offset := bytes2int(p.iobuf[dp+8:dp+12])* Sectorsize;
+			offset := big bytes2int(p.iobuf[dp+8:dp+12]) * big Sectorsize;
 			putsect(p);
 			purgebuf(xf);
 			xf.offset = mbroffset+offset;
@@ -1298,17 +1303,30 @@ Dmddo:
 		bp.volsize = bytes2int(b.bigvolsize);
 	bp.mediadesc = int b.mediadesc;
 	bp.fatsize = bytes2short(b.fatsize);
-
 	bp.fataddr = int bp.nresrv;
-	bp.rootaddr = bp.fataddr + bp.nfats*bp.fatsize;
-	i = bp.rootsize*DOSDIRSIZE + bp.sectsize-1;
-	i /= bp.sectsize;
-	bp.dataaddr = bp.rootaddr + i;
-	bp.fatclusters = FATRESRV+(bp.volsize - bp.dataaddr)/bp.clustsize;
-	if(bp.fatclusters < 4087)
-		bp.fatbits = 12;
-	else
-		bp.fatbits = 16;
+
+	if(bp.fatsize == 0){
+		# FAT32 extended BPB
+		bp.isfat32 = 1;
+		bp.fatbits = 32;
+		bp.fatsize = bytes2int(p.iobuf[36:40]);
+		bp.rootclust = bytes2int(p.iobuf[44:48]);
+		bp.dataaddr = bp.fataddr + bp.nfats*bp.fatsize;
+		bp.rootaddr = clust2sect(bp, bp.rootclust);
+		bp.fatclusters = FATRESRV + (bp.volsize - bp.dataaddr)/bp.clustsize;
+	}else{
+		bp.isfat32 = 0;
+		bp.rootclust = 0;
+		bp.rootaddr = bp.fataddr + bp.nfats*bp.fatsize;
+		i = bp.rootsize*DOSDIRSIZE + bp.sectsize-1;
+		i /= bp.sectsize;
+		bp.dataaddr = bp.rootaddr + i;
+		bp.fatclusters = FATRESRV+(bp.volsize - bp.dataaddr)/bp.clustsize;
+		if(bp.fatclusters < 4087)
+			bp.fatbits = 12;
+		else
+			bp.fatbits = 16;
+	}
 	bp.freeptr = 2;
 	if(debug & FAT_INFO){
 		chat(sys->sprint("fatbits=%d (%d clusters)...",
@@ -1316,7 +1334,7 @@ Dmddo:
 		for(i=0; i< int b.nfats; i++)
 			chat(sys->sprint("fat %d: %d...",
 				i, bp.fataddr+i*bp.fatsize));
-		chat(sys->sprint("root: %d...", bp.rootaddr));
+		chat(sys->sprint("root: %d (clust %d)...", bp.rootaddr, bp.rootclust));
 		chat(sys->sprint("data: %d...", bp.dataaddr));
 	}
 	putsect(p);
@@ -1325,7 +1343,7 @@ Dmddo:
 
 QIDPATH(dp: ref Dosptr): big
 {
-	return big (dp.addr*(Sectorsize/DOSDIRSIZE) + dp.offset/DOSDIRSIZE);
+	return big dp.addr * big (Sectorsize/DOSDIRSIZE) + big (dp.offset/DOSDIRSIZE);
 }
 
 isroot(addr: int): int
@@ -1370,22 +1388,22 @@ putfile(f: ref Xfile)
 	dp.d = nil;
 }
 
-getstart(nil: ref Xfs, d: ref Dosdir): int
+getstart(xf: ref Xfs, d: ref Dosdir): int
 {
 	start := bytes2short(d.start);
-#	if(xf.isfat32)
-#		start |= bytes2short(d.hstart)<<16;
+	if(xf.ptr.isfat32)
+		start |= (bytes2short(d.reserved[8:10]) << 16) & 16r0fffffff;
 	return start;
 }
 
-putstart(nil: ref Xfs, d: ref Dosdir, start: int)
+putstart(xf: ref Xfs, d: ref Dosdir, start: int)
 {
 	d.start[0] = byte start;
 	d.start[1] = byte (start>>8);
-#	if(xf.isfat32){
-#		d.hstart[0] = start>>16;
-#		d.hstart[1] = start>>24;
-#	}
+	if(xf.ptr.isfat32){
+		d.reserved[8] = byte (start>>16);
+		d.reserved[9] = byte ((start>>24) & 16r0f);
+	}
 }
 
 #
@@ -1393,30 +1411,34 @@ putstart(nil: ref Xfs, d: ref Dosdir, start: int)
 #
 fileclust(f: ref Xfile, iclust: int, cflag: int): int
 {
-
-#	bp := f.xf.ptr;
+	bp := f.xf.ptr;
 	dp := f.ptr;
-	if(isroot(dp.addr))
-		return -1;		# root directory for old FAT format does not start on a cluster boundary
-	d := dp.d;
-	if(d == nil){
-		if(dp.p == nil)
-			panic("fileclust");
-		d = Dosdir.arr2Dd(dp.p.iobuf[dp.offset:dp.offset+DOSDIRSIZE]);
-	}
 	next := 0;
-	start := getstart(f.xf, d);
-	if(start == 0) {
-		if(!cflag)
-			return -1;
-		start = falloc(f.xf);
-		if(start <= 0)
-			return -1;
-		puttime(d);
-		putstart(f.xf, d, start);
-		dp.p.iobuf[dp.offset:] = Dosdir.Dd2arr(d);
-		dp.p.flags |= BMOD;
-		dp.clust = 0;
+	start: int;
+	if(isroot(dp.addr)){
+		if(!bp.isfat32)
+			return -1;	# root directory for old FAT format does not start on a cluster boundary
+		start = bp.rootclust;
+	}else{
+		d := dp.d;
+		if(d == nil){
+			if(dp.p == nil)
+				panic("fileclust");
+			d = Dosdir.arr2Dd(dp.p.iobuf[dp.offset:dp.offset+DOSDIRSIZE]);
+		}
+		start = getstart(f.xf, d);
+		if(start == 0) {
+			if(!cflag)
+				return -1;
+			start = falloc(f.xf);
+			if(start <= 0)
+				return -1;
+			puttime(d);
+			putstart(f.xf, d, start);
+			dp.p.iobuf[dp.offset:] = Dosdir.Dd2arr(d);
+			dp.p.flags |= BMOD;
+			dp.clust = 0;
+		}
 	}
 
 	clust, nskip: int;
@@ -1467,7 +1489,7 @@ fileaddr(f: ref Xfile, isect: int, cflag: int): int
 {
 	bp := f.xf.ptr;
 	dp := f.ptr;
-	if(isroot(dp.addr)) {
+	if(isroot(dp.addr) && !bp.isfat32) {
 		if(isect*bp.sectsize >= bp.rootsize*DOSDIRSIZE)
 			return -1;
 		return bp.rootaddr + isect;
@@ -1837,7 +1859,7 @@ walkup(f: ref Xfile): (int, ref Dosptr)
 	#
 	pstart := getstart(f.xf, xd);
 	putsect(p);
-	if(pstart == 0)
+	if(pstart == 0 || (bp.isfat32 && pstart == bp.rootclust))
 		return (0, ndp);
 
 	#
@@ -1876,11 +1898,13 @@ walkup(f: ref Xfile): (int, ref Dosptr)
 	putsect(p);
 
 	#
-	# open parent's parent's parent, and walk through it until parent's paretn is found
+	# open parent's parent's parent, and walk through it until parent's parent is found
 	# need this to find parent's parent's addr and offset
 	#
+	ppisroot := (ppstart == 0 || (bp.isfat32 && ppstart == bp.rootclust));
 	ppclust := ppstart;
-	# TO DO: FAT32
+	if(ppclust == 0 && bp.isfat32)
+		ppclust = bp.rootclust;
 	if(ppclust != 0)
 		k := clust2sect(bp, ppclust);
 	else
@@ -1895,7 +1919,7 @@ walkup(f: ref Xfile): (int, ref Dosptr)
 	if(debug)
 		dirdump(p.iobuf,0,0);
 
-	if(ppstart) {
+	if(!ppisroot) {
 		xd = Dosdir.arr2Dd(p.iobuf);
 		if(p.iobuf[0]!= byte '.' ||
 		   p.iobuf[1]!= byte ' ' || 
@@ -1919,10 +1943,11 @@ walkup(f: ref Xfile): (int, ref Dosptr)
 
 			if(xdname0 == byte DOSEMPTY)
 				continue;
+			if((int p.iobuf[o+11] & DMLONG) == DLONG)
+				continue;
 
-			#xd = Dosdir.arr2Dd(p.iobuf[o:o+DOSDIRSIZE]);
-			xdstart:= p.iobuf[o+26:o+28];	# TO DO: getstart
-			if(bytes2short(xdstart) == pstart) {
+			xd = Dosdir.arr2Dd(p.iobuf[o:o+DOSDIRSIZE]);
+			if(getstart(f.xf, xd) == pstart) {
 				putsect(p);
 				ndp.paddr = k;
 				ndp.poffset = o;
@@ -1931,11 +1956,11 @@ walkup(f: ref Xfile): (int, ref Dosptr)
 		}
 		if(ppclust) {
 			if(so%bp.clustsize == 0) {
-				ppstart = getfat(f.xf, ppstart);
-				if(ppstart < 0){
+				ppclust = getfat(f.xf, ppclust);
+				if(ppclust < 0){
 					if(debug)
 						chat(sys->sprint("getfat %d fail\n", 
-							ppstart));
+							ppclust));
  					if(p != nil) 
 						putsect(p);
 					return (-1,nil);
@@ -2109,7 +2134,7 @@ getdir(arr: array of byte, addr,offset: int) :ref Sys->Dir
 				dp.name[i] = dp.name[i]-'A'+'a';
 
 		# dp.qid.path = bytes2short(d.start); 
-		dp.qid.path = big (addr*(Sectorsize/DOSDIRSIZE) + offset/DOSDIRSIZE);
+		dp.qid.path = big addr * big (Sectorsize/DOSDIRSIZE) + big (offset/DOSDIRSIZE);
 		dattr := int arr[11];
 
 		if(dattr & DRONLY)
@@ -2281,19 +2306,19 @@ getnamesect(arr: array of byte): string
 
 	for(i := 1; i < 11; i += 2) {
 		c = int arr[i] | (int arr[i+1] << 8);
-		if(c == 0)
+		if(c == 0 || c == 16rffff)
 			return s;
 		s[len s] = c;
 	}
 	for(i = 14; i < 26; i += 2) {
 		c = int arr[i] | (int arr[i+1] << 8);
-		if(c == 0)
+		if(c == 0 || c == 16rffff)
 			return s;
 		s[len s] = c;
 	}
 	for(i = 28; i < 32; i += 2) {
 		c = int arr[i] | (int arr[i+1] << 8);
-		if(c == 0)
+		if(c == 0 || c == 16rffff)
 			return s;
 		s[len s] = c;
 	}
@@ -2368,12 +2393,12 @@ getfat(xf: ref Xfs, n: int): int
 	if(n < 2 || n >= bp.fatclusters)
 		return -1;
 	fb := bp.fatbits;
-	k = (fb*n) >> 3;
-	if(k < 0 || k >= bp.fatsize*bp.sectsize)
+	kb := (big fb * big n) >> 3;
+	if(kb < big 0 || kb >= big bp.fatsize * big bp.sectsize)
 		panic("getfat");
 
-	sect := k/bp.sectsize + bp.fataddr;
-	o := k%bp.sectsize;
+	sect := int (kb / big bp.sectsize) + bp.fataddr;
+	o := int (kb % big bp.sectsize);
 	p := getsect(xf, sect);
 	if(p == nil)
 		return -1;
@@ -2416,12 +2441,14 @@ putfat(xf: ref Xfs, n, val: int)
 	bp := xf.ptr;
 	if(n < 2 || n >= bp.fatclusters)
 		panic(sys->sprint("putfat n=%d", n));
-	k := (bp.fatbits*n) >> 3;
-	if(k >= bp.fatsize*bp.sectsize)
+	kb := (big bp.fatbits * big n) >> 3;
+	if(kb < big 0 || kb >= big bp.fatsize * big bp.sectsize)
 		panic("putfat");
-	sect := k/bp.sectsize + bp.fataddr;
-	for(; sect<bp.rootaddr; sect+=bp.fatsize) {
-		o := k%bp.sectsize;
+	sect0 := int (kb / big bp.sectsize) + bp.fataddr;
+	o0 := int (kb % big bp.sectsize);
+	for(fi := 0; fi < bp.nfats; fi++) {
+		sect := sect0 + fi*bp.fatsize;
+		o := o0;
 		p := getsect(xf, sect);
 		if(p == nil)
 			continue;
@@ -2792,7 +2819,7 @@ Xfs: adt {
 	rootqid: Sys->Qid;	# of inferno constructed root directory 
 	dev: ref Sys->FD;  # FD of the file containing external f.s.
 	fmt: int;		# successfully read format
-	offset: int;		# offset in sectors to file system
+	offset: big;		# byte offset to file system
 	ptr: ref Dosbpb;
 };
 
@@ -3201,8 +3228,8 @@ devread(xf: ref Xfs, addr: int, buf: array of byte): int
 	if(xf.dev==nil)
 		return -1;
 
-	sys->seek(xf.dev, big (xf.offset+addr*Sectorsize), sys->SEEKSTART);
-	nread := sys->read(xf.dev, buf, trksize);
+	sys->seek(xf.dev, xf.offset + big addr * big Sectorsize, sys->SEEKSTART);
+	nread := sys->readn(xf.dev, buf, trksize);
 	if(nread != trksize)
 		return deverror("read", xf, addr, trksize, nread);
 
@@ -3214,10 +3241,14 @@ devwrite(xf: ref Xfs, addr: int, buf: array of byte): int
 	if(xf.dev == nil)
 		return -1;
 
-	sys->seek(xf.dev, big (xf.offset+addr*Sectorsize), 0);
-	nwrite := sys->write(xf.dev, buf, trksize);
-	if(nwrite != trksize)
-		return deverror("write", xf, addr, trksize , nwrite);
+	sys->seek(xf.dev, xf.offset + big addr * big Sectorsize, sys->SEEKSTART);
+	tot := 0;
+	while(tot < trksize){
+		nw := sys->write(xf.dev, buf[tot:], trksize - tot);
+		if(nw <= 0)
+			return deverror("write", xf, addr, trksize, nw);
+		tot += nw;
+	}
 
 	return 0;
 }
@@ -3252,16 +3283,16 @@ getxfs(name: string): (ref Xfs, string)
 	 # Typical use would be to mount a filesystem in the presence
 	 # of a boot manager programm at the beginning of the disc.
 	
-	offset := 0;
+	offset := big 0;
 	for(i := 0;i < len name; i++)
 		if(name[i]==':')
 			break;
 
 	if(i < len name) {
-		offset = int name[i+1:];
-		if(offset < 0)
+		offset = big name[i+1:];
+		if(offset < big 0)
 			return (nil, "invalid device offset to file system");
-		offset *= Sectorsize;
+		offset *= big Sectorsize;
 		name = name[0:i];
 	}
 
@@ -3293,7 +3324,7 @@ getxfs(name: string): (ref Xfs, string)
 		if(devcheck(xf) < 0) # look for media change
 			continue;
 
-		if(offset && xf.offset != offset)
+		if(offset != big 0 && xf.offset != offset)
 			continue;
 
 		if(iodebug)

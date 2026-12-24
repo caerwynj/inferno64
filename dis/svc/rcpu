@@ -1,0 +1,4 @@
+#!/dis/sh.dis -n
+load std
+listen -A -v -s 'tcp!*!17010'  {auxi/rstyxd sh -i &}
+#and {ftest -d /net/il} {listen 'il!*!rstyx' {runas $user auxi/rstyxd&}}

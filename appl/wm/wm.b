@@ -118,8 +118,39 @@ init(ctxt: ref Draw->Context, argv: list of string)
 			reshaped(win);
 	c := <-wmctxt.kbd or
 	c = int <-fakekbd =>
-		if(kbdfocus != nil)
-			kbdfocus.kbd <-= c;
+		case c {
+		16rE070 =>		# Alt+Tab: cycle open windows
+			next, fallback: ref Client;
+			for(z := wmsrv->top(); z != nil; z = z.znext){
+				if(z != kbdfocus && (z.flags & Kbdstarted) != 0){
+					fallback = z;
+					if(z != controller && z.wins != nil)
+						next = z;
+				}
+			}
+			if(next == nil)
+				next = fallback;
+			if(next != nil){
+				next.top();
+				ptrfocus = next;
+				setfocus(win, next);
+			}
+		16rE071 =>		# Alt+Esc: exit wm/wm cleanly
+			for(z := wmsrv->top(); z != nil; z = z.znext)
+				z.ctl <-= "exit";
+			wmclient->win.wmctl("exit");
+			kill(sys->pctl(0, nil), "killgrp");
+			return;
+		16rE073 =>		# /dev/keyboard EOF/hangup: tear down immediately without flushing dead /dev/draw
+			kill(sys->pctl(0, nil), "killgrp");
+			return;
+		16rE072 =>		# Alt+Q: close focused window
+			if(kbdfocus != nil)
+				kbdfocus.ctl <-= "exit";
+		* =>
+			if(kbdfocus != nil)
+				kbdfocus.kbd <-= c;
+		}
 	p := <-wmctxt.ptr =>
 		if(wmclient->win.pointer(*p))
 			break;

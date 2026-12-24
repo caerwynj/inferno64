@@ -385,6 +385,7 @@ kbdproc(sync: chan of (int, string), f: string, keys: chan of int)
 		for(j := 0; j < len s; j++)
 			keys <-= int s[j];
 	}
+	keys <-= 16rE073;	# /dev/keyboard EOF/hangup -> kill wm/wm pgrp immediately
 }
 
 wptrproc(pfd, cfd: ref Sys->FD)
