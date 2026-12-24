@@ -159,6 +159,7 @@ initc(ctxt: ref Context)
 	(retval, nil) = sys->stat("/net/cs");
 	if(retval < 0)
 		startcs();
+	sys->bind("#T", "/dev", sys->MAFTER);
 
 	pgrp = sys->pctl(sys->NEWPGRP, nil);
 	CU = load CharonUtils CharonUtils->PATH;
@@ -912,7 +913,7 @@ get(g: ref GoSpec, f: ref Frame, origkind: int, hn: ref HistNode) : string
 		curres = newres;
 	}
 	if(hdr.mtype == CU->TextHtml || hdr.mtype == CU->TextPlain ||
-					I->supported(hdr.mtype)) {
+					hdr.mtype == CU->TextGemini || I->supported(hdr.mtype)) {
 		G->seturl(sdest);
 		history.add(f, g, origkind);
 		resetkeyfocus(f);
