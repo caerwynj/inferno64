@@ -112,7 +112,7 @@ exposes the directory path and appends a compact meter to every tool
 result:
 .IP
 .EX
-[meter: turns=5 ctx=~791/1047576 (0%) cost=~$0.00018 elapsed=2.8s]
+[turn=5 ctx=~791/1047576 (0%) tok=~1520in+95out cost=~$0.00019 elapsed=2.8s]
 .EE
 .PP
 The model may inspect or prune its own context at any time via
@@ -247,11 +247,5 @@ service.
 .IR sttfs (4),
 .IR sh (1)
 .SH BUGS
-A
-.B shell
-call that exceeds its
-.I timeout
-is abandoned rather than killed; the child process continues until it
-exits on its own.
 Token counts and costs in the meter are character-based estimates
 .RI ( chars / 4).

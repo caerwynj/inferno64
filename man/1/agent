@@ -103,7 +103,7 @@ Live conversation turns are stored as numbered directories under
 Each tool result includes a live meter line:
 .IP
 .EX
-[meter: turns=3 ctx=~339/1047576 (0%) cost=~$0.00005 elapsed=1.2s]
+[turn=3 ctx=~339/1047576 (0%) tok=~680in+62out cost=~$0.00009 elapsed=1.2s]
 .EE
 .PP
 The model can inspect or curate its own context at any time using
@@ -254,11 +254,5 @@ with
 .IR sh (1),
 .IR voice (1)
 .SH BUGS
-A
-.B shell
-call that exceeds its
-.I timeout
-is abandoned rather than killed; the subprocess continues until it
-exits on its own.
 Token counts and costs in the meter are character-based estimates
 .RI ( chars / 4).

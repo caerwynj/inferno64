@@ -6,6 +6,8 @@ voice \- native 9P embodied voice agent
 [
 .B -1
 ] [
+.BI -a " audaddr|local"
+] [
 .BI -g " gain"
 ] [
 .BI -v " vol"
@@ -127,6 +129,17 @@ Options:
 .B -1
 Run a single listen \(-> transcribe \(-> respond \(-> speak turn (with a
 15-second speech timeout) and exit cleanly.
+.TP
+.BI -a " audaddr|local"
+Override registry audio discovery with an explicit Styx dial string
+(e.g.
+.BR tcp!192.168.0.24!6666 ),
+or
+.B local
+to bind the host's local
+.B #A
+audio device at
+.BR /n/audio .
 .TP
 .BI -g " gain"
 Microphone gain written to

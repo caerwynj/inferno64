@@ -47,6 +47,7 @@ vol := 80;
 once := 0;
 speaktext := "";
 regaddr := REG_DEF;
+audoverride := "";
 
 nomod(p: string)
 {
@@ -70,10 +71,11 @@ init(ctxt: ref Draw->Context, args: list of string)
 	if(arg == nil) nomod(Arg->PATH);
 
 	arg->init(args);
-	arg->setusage("voice [-1] [-g gain] [-v vol] [-r regaddr] [-s text]");
+	arg->setusage("voice [-1] [-a audaddr|local] [-g gain] [-v vol] [-r regaddr] [-s text]");
 	while((o := arg->opt()) != 0)
 		case o {
 		'1' =>	once = 1;
+		'a' =>	audoverride = arg->earg();
 		'g' =>	gain = int arg->earg();
 		'v' =>	vol = int arg->earg();
 		'r' =>	regaddr = arg->earg();
@@ -94,22 +96,37 @@ init(ctxt: ref Draw->Context, args: list of string)
 	}
 
 	# Discover and mount Styx services from the registry
-	(audaddr, audname) := findsvc(idx, "audio", "speaker");
+	audaddr := "";
+	audname := "";
+	if(audoverride == "local"){
+		ensuredir("/n/audio");
+		if(sys->bind("#A", "/n/audio", Sys->MREPL) < 0){
+			sys->fprint(stderr, "voice: bind #A /n/audio failed: %r\n");
+			raise "fail:audio";
+		}
+		sys->print("[voice] audio -> local #A at /n/audio\n");
+	}else{
+		if(audoverride != ""){
+			audaddr = audoverride;
+			audname = "explicit";
+		}else{
+			(audaddr, audname) = findsvc(idx, "audio", "speaker");
+		}
+		if(audaddr == ""){
+			sys->fprint(stderr, "voice: no speaker-capable resource=audio service in registry (mic-only nodes skipped; power on Pico W or use -a addr|local)\n");
+			raise "fail:noaudio";
+		}
+		if(!mounttcp(audaddr, "/n/audio")){
+			sys->fprint(stderr, "voice: mount audio %s failed: %r\n", audaddr);
+			raise "fail:audio";
+		}
+		sys->print("[voice] audio -> %s (%s) at /n/audio\n", audaddr, audname);
+	}
 	(ttsaddr, nil) := findsvc(idx, "tts", nil);
 	(sttaddr, nil) := findsvc(idx, "stt", nil);
 	(llmaddr, nil) := findsvc(idx, "llm", nil);
 	(wtaddr, nil) := findsvc(idx, "projector", nil);
 	(camaddr, nil) := findsvc(idx, "camera", nil);
-
-	if(audaddr == ""){
-		sys->fprint(stderr, "voice: no resource=audio service in registry\n");
-		raise "fail:noaudio";
-	}
-	if(!mounttcp(audaddr, "/n/audio")){
-		sys->fprint(stderr, "voice: mount audio %s failed: %r\n", audaddr);
-		raise "fail:audio";
-	}
-	sys->print("[voice] audio -> %s (%s) at /n/audio\n", audaddr, audname);
 
 	# Mount ttsfs (from registry or local fallback)
 	if(ttsaddr != "" && mounttcp(ttsaddr, "/n/tts"))
@@ -277,6 +294,9 @@ findsvc(idx, wantres, prefattr: string): (string, string)
 				sname = v;
 		}
 		if(!matched)
+			continue;
+		# Never pick a mic-only audio node when a speaker is required
+		if(prefattr == "speaker" && !haspref && hasmic)
 			continue;
 		score := 1;
 		if(haspref)

@@ -68,7 +68,7 @@ option enables Styx server tracing.
 .B -M
 sets the default model used for new connections
 (default
-.BR openai/gpt-4.1-nano ).
+.BR google/gemini-4-neon ).
 .B -k
 supplies the OpenRouter API key;
 if absent, the key is read from
