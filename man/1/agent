@@ -1,12 +1,12 @@
 .TH AGENT 1
 .SH NAME
-agent \- minimal FreeHand-style Inferno coding agent
+agent \- minimal FreeHand-style Inferno coding agent with SQLite3 + FTS5 memory
 .SH SYNOPSIS
 .B agent
 [
 .B -q
 ] [
-.BI -t " transcript.json"
+.BI -d " dbpath"
 ] [
 .I conn
 ]
@@ -20,9 +20,12 @@ mounted at
 .BR /n/llm ,
 exposes a single
 .B shell
-tool over the live 9P namespace, writes a live editable JSON
-transcript snapshot after every turn, and reports turn-by-turn token,
-cost, and elapsed-time telemetry to the model.
+tool over the live 9P namespace, stores every session and turn in a
+SQLite3 + FTS5 database via the built-in
+.B $Sqlite
+module so past conversations can be searched as long-term memory, and
+reports turn-by-turn token, cost, and elapsed-time telemetry to the
+model.
 .PP
 If
 .I conn
@@ -43,6 +46,8 @@ for
 .BR pricing_prompt ,
 and
 .BR pricing_completion ,
+opens the SQLite3 database at
+.IR dbpath ,
 resets the connection, and writes the system prompt and tool schema to
 .BI /n/llm/ conn /system
 and
@@ -56,8 +61,8 @@ or
 .B /lib/llm/tools.md
 or
 .BR ./tools.md .
-Runtime paths for the live message directory, transcript file, and
-meter format are appended automatically.
+Runtime paths for the live message directory, SQLite3 + FTS5 memory
+database, and meter format are appended automatically.
 .PP
 Options:
 .TP
@@ -67,10 +72,14 @@ meter lines to standard error, and terminates each assistant response
 on standard output with
 .BR <<<AGENT_END>>> .
 .TP
-.BI -t " transcript.json"
-Path for the JSON transcript snapshot written after every turn
-(default
-.BR transcript.json ).
+.BI -d " dbpath"
+Path in the Inferno namespace for the SQLite3 + FTS5 transcript and
+memory database (default
+.BR transcript.db ;
+alias
+.B -t
+is also accepted).
+May reside on local storage or a mounted 9P/Styx file system.
 .SS Single tool
 .I Agent
 registers a single native function-calling tool with
@@ -84,15 +93,13 @@ in the current 9P namespace with standard output and standard error
 captured together, plus an optional
 .I timeout
 in seconds (0 or omitted means no timeout).
-File reading, editing, searching, compilation, and 9P device
-interaction are performed directly via
+File reading, editing, searching, compilation, memory recall via
+.BR sql ,
+and 9P device interaction are performed directly through
 .IR sh (1).
 .SS Self-managed context and meter
 Live conversation turns are stored as numbered directories under
-.BI /n/llm/ conn /messages/
-and mirrored to
-.I transcript.json
-after every turn.
+.BI /n/llm/ conn /messages/ .
 Each tool result includes a live meter line:
 .IP
 .EX
@@ -103,6 +110,49 @@ The model can inspect or curate its own context at any time using
 .BI "rm /n/llm/" conn "/messages/" n
 or
 .BI "echo 'trim keep " k "' > /n/llm/" conn /ctl .
+.SS SQLite3 + FTS5 transcript and memory
+Every session and turn is recorded in
+.I dbpath
+using
+.B $Sqlite
+with three objects:
+.TP
+.B sessions
+Columns:
+.BR id ,
+.BR started_ms ,
+.BR model ,
+.BR llmconn ,
+.BR mode .
+.TP
+.B turns
+Columns:
+.BR id ,
+.BR session_id ,
+.BR turn_index ,
+.BR ts_ms ,
+.BR role ,
+.BR content ,
+.BR tool_calls ,
+.BR tool_call_id ,
+.BR finish_reason ,
+.BR elapsed_ms ,
+.BR est_tokens ,
+.BR est_cost .
+.TP
+.B turns_fts
+External-content FTS5 virtual table over
+.RB ( role ", " content ", " tool_calls )
+kept in sync by an
+.B "AFTER INSERT"
+trigger
+.RB ( turns_ai ).
+Both the agent (via
+.BR shell )
+and users can query past sessions as searchable memory using
+.B sql
+or
+.BR sqlite .
 .SS Input
 Plain lines are sent as user turns.
 Special inputs:
@@ -127,20 +177,18 @@ and
 .TP
 .B quit
 .PD
-Terminate the session.
+Close the SQLite database and terminate the session.
 .SH EXAMPLES
-Start against a freshly cloned session:
+Start against a freshly cloned session with a shared memory database:
 .IP
 .EX
-agent
+agent -d /tmp/memory.db
 .EE
 .PP
-Attach to session
-.B 3
-with a custom transcript path:
+Search past sessions from the shell using FTS5:
 .IP
 .EX
-agent -t /tmp/session3.json 3
+sql /tmp/memory.db "SELECT rowid, role, snippet(turns_fts, 1, '[', ']', '...', 12) FROM turns_fts WHERE turns_fts MATCH 'max98357a' ORDER BY bm25(turns_fts)"
 .EE
 .PP
 Run a local shell command without consulting the model:
@@ -192,10 +240,10 @@ Base system prompt (first match wins).
 .PD
 Tool schema markdown (first match wins).
 .TP
-.B ./transcript.json
-JSON snapshot of active turns updated after every turn (overridden
+.B ./transcript.db
+Default SQLite3 + FTS5 transcript and memory database (overridden
 with
-.BR -t ).
+.BR -d ).
 .SH SOURCE
 .B agent.b
 (in

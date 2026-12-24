@@ -1,8 +1,9 @@
 implement Sql;
 
 #
-# sql: Minimal SQLite3 CLI for Inferno using builtin $Sqlite.
+# sql / sqlite3: Minimal SQLite3 CLI for Inferno using builtin $Sqlite.
 # Usage: sql dbfile 'SQL statement'
+#        sqlite3 dbfile 'SQL statement'
 #
 
 include "sys.m";
@@ -26,6 +27,9 @@ init(nil: ref Draw->Context, args: list of string)
 
 	if(args != nil)
 		args = tl args;
+	# Skip common sqlite3 CLI flags if a caller passes them
+	while(args != nil && len hd args > 1 && (hd args)[0] == '-')
+		args = tl args;
 	if(args == nil || tl args == nil){
 		sys->fprint(sys->fildes(2), "usage: sql dbfile query\n");
 		raise "fail:usage";
@@ -34,6 +38,10 @@ init(nil: ref Draw->Context, args: list of string)
 	query := hd tl args;
 	for(rest := tl tl args; rest != nil; rest = tl rest)
 		query += " " + hd rest;
+
+	# Strip matching outer double quotes (Inferno sh treats " as literal)
+	if(len query >= 2 && query[0] == '"' && query[len query - 1] == '"')
+		query = query[1:len query - 1];
 
 	(db, rc) := sqlite->open(dbpath);
 	if(rc != Sqlite->OK || db == nil){
