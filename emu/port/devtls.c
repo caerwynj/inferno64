@@ -1284,11 +1284,13 @@ tlsrecwrite(TlsRec *tr, int type, Block *b)
 					ivlen = sec->block;
 			}
 		}
+		int maxrec = (sec != nil && tr->tls13 && type != RChangeCipherSpec) ? (MaxRecLen - 1) : MaxRecLen;
 		n = BLEN(bb);
-		if(n > MaxRecLen){
-			n = MaxRecLen;
+		if(n > maxrec){
+			n = maxrec;
 			nb = allocb(RecHdrLen + ivlen + n + pad);
 			memmove(nb->wp + RecHdrLen + ivlen, bb->rp, n);
+			nb->wp += RecHdrLen + ivlen + n;
 			bb->rp += n;
 		}else{
 			bb = padblock(bb, RecHdrLen + ivlen);
