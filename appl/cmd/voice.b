@@ -125,6 +125,7 @@ init(ctxt: ref Draw->Context, args: list of string)
 	(ttsaddr, nil) := findsvc(idx, "tts", nil);
 	(sttaddr, nil) := findsvc(idx, "stt", nil);
 	(llmaddr, nil) := findsvc(idx, "llm", nil);
+	(clawaddr, nil) := findsvc(idx, "claw", nil);
 	(wtaddr, nil) := findsvc(idx, "projector", nil);
 	(camaddr, nil) := findsvc(idx, "camera", nil);
 
@@ -166,12 +167,16 @@ init(ctxt: ref Draw->Context, args: list of string)
 	if(camaddr != "" && mounttcp(camaddr, "/n/camera"))
 		sys->print("[voice] camera -> %s at /n/camera\n", camaddr);
 
-	# Mount llmfs if not already present at /n/llm
+	# Mount clawfs if registered so voice shares the persistent Claw brain
+	if(clawaddr != "" && mounttcp(clawaddr, "/n/claw"))
+		sys->print("[voice] claw -> %s at /n/claw\n", clawaddr);
+
+	# Mount llmfs if not already present at /n/llm (fallback if no clawfs)
 	if(sys->stat("/n/llm/clone").t0 < 0){
 		if(llmaddr != "" && mounttcp(llmaddr, "/n/llm"))
 			sys->print("[voice] llm -> %s at /n/llm\n", llmaddr);
-		else{
-			sys->fprint(stderr, "voice: /n/llm not mounted and no resource=llm in registry\n");
+		else if(sys->stat("/n/claw/clone").t0 < 0){
+			sys->fprint(stderr, "voice: neither /n/claw nor /n/llm available in registry\n");
 			raise "fail:nollm";
 		}
 	}else

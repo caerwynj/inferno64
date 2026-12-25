@@ -1,243 +1,258 @@
 .TH CLAW 1
 .SH NAME
-claw \- minimal FreeHand-style Inferno agent with SQLite3 transcript log
+claw \- multi-host CLI client for clawfs (with standalone local mode)
 .SH SYNOPSIS
 .B claw
 [
 .B -q
 ] [
+.BI -a " addr"
+] [
+.BI -m " mntpt"
+] [
+.BI -r " regaddr"
+] [
+.BI -1 " prompt"
+] [
+.B -s
+] [
+.B -j
+] [
+.BI -f " query"
+]
+.PP
+.B claw -l
+[
+.B -q
+] [
 .BI -d " dbpath"
 ] [
-.I conn
+.I llmconn
+]
+.PP
+.B wm/claw
+[
+.BI -a " addr"
+] [
+.BI -m " mntpt"
+] [
+.BI -r " regaddr"
 ]
 .SH DESCRIPTION
 .I Claw
-is a minimal Limbo-native agent running inside Inferno OS, modelled
-after Microsoft Research's FreeHand architecture: a single
-.B shell
-tool over the live 9P namespace, a concise descriptive runtime prompt,
-self-managed live context, a turn-by-turn resource meter, and
-persistent SQLite3 + FTS5 transcript logging via the built-in
-.B $Sqlite
-module.
+is the command-line client for the persistent
+.IR clawfs (4)
+agent file system, allowing multiple hosts, terminals, scripts, and
+.IR voice (1)
+instances to share a single long-running Claw brain, SQLite3 + FTS5
+memory, and scheduled job runner.
 .PP
-The model is reached through
-.IR llmfs (4)
-mounted at
-.BR /n/llm .
+By default,
+.I claw
+connects to
+.IR clawfs (4)
+already mounted at
+.I mntpt
+(default
+.BR /n/claw ).
 If
-.I conn
-is supplied it attaches to an existing numeric connection under
-.BR /n/llm ;
-otherwise
+.B /n/claw/clone
+is not present, it checks
+.B /mnt/registry/index
+(mounting
+.I regaddr
+if needed) for
+.B resource claw
+and mounts it automatically.
+Each client allocates its own request slot via
+.B /n/claw/clone
+so concurrent clients never interfere.
+If no
+.I clawfs
+is available (or when
+.B -l
+is given),
 .I claw
-opens and reads
-.B /n/llm/clone
-to allocate a fresh session.
-At startup,
-.I claw
-reads
-.B /n/llm/info
-to obtain
-.BR model ,
-.BR context_length ,
-.BR pricing_prompt ,
-and
-.BR pricing_completion ,
-discovers optional markdown capability guides under
-.B /lib/claw/skills/
-(or
-.BR ./skills/ ),
-and opens the SQLite3 transcript database.
+falls back to standalone local mode talking directly to
+.IR llmfs (4)
+at
+.B /n/llm
+with its own local SQLite3 + FTS5 database.
 .PP
-When
-.BI /n/llm/ conn /tools
-and
-.BI /n/llm/ conn /messages
-are present (standard
-.IR llmfs (4)),
-.I claw
-uses native structured multi-turn chat and function calling;
-otherwise it falls back to single-file
-.BI /n/llm/ conn /data
-mode.
-.PP
-Options:
+Client options:
 .TP
 .B -q
 Quiet / voice-pipe mode (used by
 .IR voice (1)).
-Suppresses interactive prompts, sends trace and meter lines to
-standard error, adds concise plain-speech guidance to the system
-prompt, and writes only the final assistant response followed by
+Sets
+.B "mode voice"
+on the request slot, sends status to standard error, and writes only
+the assistant reply followed by
 .B <<<CLAW_END>>>
 to standard output.
 .TP
-.BI -d " dbpath"
-Path in the Inferno namespace for the SQLite3 transcript database
+.BI -a " addr"
+Explicit Styx dial string for
+.IR clawfs (4)
+(e.g.
+.BR tcp!192.168.0.201!6673 ).
+.TP
+.BI -m " mntpt"
+Mount point for
+.IR clawfs (4)
 (default
-.BR transcript.db ).
-May reside on local storage or a mounted 9P/Styx file system.
-.SS Single tool
-.I Claw
-exposes only one tool to the model:
+.BR /n/claw ).
 .TP
-.B shell
-Execute an Inferno
-.IR sh (1)
-.I command
-in the current 9P namespace and return combined standard output and
-standard error, with an optional
-.I timeout
-in seconds (0 means no timeout).
-Because every Inferno service and device
-.RB ( /mnt/registry ,
-.BR /n/worktop ,
-.BR /n/camera ,
-.BR /n/audio ,
-.BR /n/tts ,
-.BR /n/stt ,
-.BR /n/llm ,
-.BR /lib/claw/skills/*.md ,
-.BR /man )
-is a file, all inspection, editing, device control, and transcript
-queries compose directly through
-.IR sh (1).
-.SS Self-managed context and meter
-Live conversation turns reside as numbered directories under
-.BI /n/llm/ conn /messages/ .
-Rather than silently discarding history,
-.I claw
-exposes the directory path and appends a compact meter to every tool
-result:
-.IP
-.EX
-[turn=5 ctx=~791/1047576 (0%) tok=~1520in+95out cost=~$0.00019 elapsed=2.8s]
-.EE
-.PP
-The model may inspect or prune its own context at any time via
-.B shell
+.BI -r " regaddr"
+Registry address used to discover
+.B resource claw
+(default
+.BR tcp!192.168.0.201!6675 ).
+.TP
+.BI -1 " prompt"
+Send a single prompt, print the reply, and exit.
+.TP
+.B -s
+Print
+.B /n/claw/ctl
+status summary and exit.
+.TP
+.B -j
+List scheduled background jobs under
+.B /n/claw/jobs/
+and exit.
+.TP
+.BI -f " query"
+Search Claw's SQLite3 + FTS5 memory via
+.B /n/claw/memory
+and exit.
+.TP
+.B -l
+Run in standalone local mode without
+.IR clawfs (4),
 using
-.BI "rm /n/llm/" conn "/messages/" n
-or
-.BI "echo 'trim keep " k "' > /n/llm/" conn /ctl .
-.SS SQLite3 + FTS5 transcript log
-Every session and turn is recorded in
-.I dbpath
-using
-.B $Sqlite
-with three objects:
-.TP
-.B sessions
-Columns:
-.BR id ,
-.BR started_ms ,
-.BR model ,
-.BR llmconn ,
-.BR mode .
-.TP
-.B turns
-Columns:
-.BR id ,
-.BR session_id ,
-.BR turn_index ,
-.BR ts_ms ,
-.BR role ,
-.BR content ,
-.BR tool_calls ,
-.BR tool_call_id ,
-.BR finish_reason ,
-.BR elapsed_ms ,
-.BR est_tokens ,
-.BR est_cost .
-.TP
-.B turns_fts
-External-content FTS5 virtual table over
-.RB ( role ", " content ", " tool_calls )
-kept in sync by an
-.B "AFTER INSERT"
-trigger
-.RB ( turns_ai ),
-enabling full-text search across sessions with
-.B sql
-or
-.BR sqlite .
-.SS Interactive input
-Plain lines are sent to the model as user turns.
-Special inputs:
-.TP 12
+.BI -d " dbpath"
+(default
+.BR transcript.db )
+and optional
+.I llmconn
+under
+.BR /n/llm .
+.SS Interactive commands
+Plain lines are sent to
+.IR clawfs (4)
+as user turns.
+Special commands:
+.TP 16
 .BI ! cmd
 Run
 .I cmd
 locally under
-.IR sh (1)
-without involving the model.
+.IR sh (1).
+.TP
+.B /status
+Display daemon state, model, context size, cost, and job count.
+.TP
+.B /meter
+Display the current FreeHand resource meter line.
+.TP
+.B /jobs
+List all scheduled background jobs.
+.TP
+.BI "/job add " "secs name prompt..."
+Create and enable a recurring scheduled job.
+.TP
+.BI "/job " "run|enable|disable|remove|output id"
+Trigger, toggle, delete, or inspect output of job
+.IR id .
+.TP
+.BI "/memory " query
+Search Claw's FTS5 transcript archive via
+.BR /n/claw/memory .
 .TP
 .B /reset
-Reset server-side
+Reset live
 .IR llmfs (4)
-history and re-initialize the system prompt and tool schema.
+context on the shared
+.I clawfs
+daemon.
+.TP
+.BI "/model " id
+Switch the model on the shared
+.I clawfs
+daemon.
 .TP
 .BI / skill " [args]"
-Inject the body of a
-.B user-invocable
-skill from
+Inject a user-invocable guide from
 .B /lib/claw/skills/
-into the next user turn.
+into the next prompt.
 .TP
 .B exit
 .PD 0
 .TP
 .B quit
 .PD
-Close the SQLite database and exit.
+Disconnect cleanly (leaving
+.I clawfs
+running).
+.PP
+.I Wm/claw
+is the
+.IR tkclient (2)
+graphical client for
+.IR clawfs (4),
+providing a scrollable color-coded transcript pane, live
+.B /n/claw/stream
+tailing from all hosts and scheduled jobs, a live status and FreeHand
+meter bar, toolbar controls
+.RB ( Status ,
+.BR Jobs ,
+.BR Memory ,
+.BR Stream ,
+.BR Reset ,
+.BR Clear ),
+and an input entry supporting all interactive slash commands.
 .SH EXAMPLES
-Start an interactive session with a custom SQLite transcript path:
+Start an interactive multi-host client:
 .IP
 .EX
-claw -d /tmp/claw.db
+claw
 .EE
 .PP
-Search past transcript turns using FTS5:
+Send a one-shot query from another machine:
 .IP
 .EX
-sql /tmp/claw.db "SELECT rowid, role, snippet(turns_fts, 1, '[', ']', '...', 10) FROM turns_fts WHERE turns_fts MATCH 'worktop' ORDER BY bm25(turns_fts)"
+claw -a tcp!192.168.0.201!6673 -1 'Check the worktop and summarize active objects.'
 .EE
 .PP
-Run a single non-interactive voice-mode query:
+Inspect daemon status, scheduled jobs, and search FTS5 memory:
 .IP
 .EX
-echo 'Count services in /mnt/registry/index.' | claw -q
+claw -s
+claw -j
+claw -f 'worktop OR projector'
 .EE
 .SH FILES
 .TF /lib/claw/skills/*.md
 .TP
-.B /lib/claw/SOUL.md
-.PD 0
+.B /n/claw
+Default mount point for
+.IR clawfs (4).
 .TP
-.B ./SOUL.md
-.PD
-Minimal system prompt (first match wins; built-in fallback if absent).
+.B /lib/claw/SOUL.md
+Minimal FreeHand system prompt.
 .TP
 .B /lib/claw/skills/*.md
-Optional reference guides indexed in the prompt and readable with
-.IR cat (1)
-or
+Reference guides indexed by
+.IR clawfs (4)
+and invocable via
 .BI / skill .
-.TP
-.B transcript.db
-Default SQLite3 + FTS5 transcript database (overridden with
-.BR -d ).
-.TP
-.B /n/llm
-Mounted
-.IR llmfs (4)
-service.
 .SH SOURCE
 .B claw.b
 (in
 .BR limbo-claw )
 .SH "SEE ALSO"
+.IR clawfs (4),
 .IR agent (1),
 .IR voice (1),
 .IR llmfs (4),
@@ -245,7 +260,4 @@ service.
 .IR camfs (4),
 .IR ttsfs (4),
 .IR sttfs (4),
-.IR sh (1)
-.SH BUGS
-Token counts and costs in the meter are character-based estimates
-.RI ( chars / 4).
+.IR registry (4)

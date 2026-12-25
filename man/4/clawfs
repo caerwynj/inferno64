@@ -1,0 +1,307 @@
+.TH CLAWFS 4
+.SH NAME
+clawfs \- persistent multi-host Claw agent and job scheduler file system
+.SH SYNOPSIS
+.B clawfs
+[
+.B -D
+] [
+.BI -m " mntpt"
+] [
+.BI -d " dbpath"
+] [
+.BI -c " llmconn"
+]
+.PP
+.B /n/claw/ctl
+.br
+.B /n/claw/status
+.br
+.B /n/claw/meter
+.br
+.B /n/claw/ask
+.br
+.B /n/claw/stream
+.br
+.B /n/claw/memory
+.br
+.B /n/claw/clone
+.br
+.BI /n/claw/req/ n /{ctl,prompt,reply}
+.br
+.B /n/claw/jobs/clone
+.br
+.BI /n/claw/jobs/ j /{ctl,prompt,output,status}
+.SH DESCRIPTION
+.I Clawfs
+serves a Styx file system exposing a single long-running Claw agent
+brain across the Inferno network.
+Rather than each CLI, voice node, or UI spawning an isolated agent,
+one
+.I clawfs
+process owns a single persistent
+.IR llmfs (4)
+session, editable live context, SQLite3 + FTS5 memory database
+.RB ( $Sqlite ),
+and background job scheduler.
+Multiple clients on different hosts mount
+.I clawfs
+(typically at
+.BR /n/claw ,
+discovered via
+.B resource claw
+in
+.IR registry (4))
+and submit turns concurrently;
+.I clawfs
+serializes turns cleanly through a FIFO worker queue while keeping
+status, metering, memory search, job control, and live event streaming
+non-blocking.
+.PP
+Without
+.BR -m ,
+.I clawfs
+serves Styx on file descriptor 0; with
+.BI -m " mntpt" ,
+it mounts itself on
+.IR mntpt .
+.PP
+Options:
+.TP
+.B -D
+Enable Styx server protocol tracing.
+.TP
+.BI -m " mntpt"
+Mount the file tree on
+.I mntpt
+instead of serving on file descriptor 0.
+.TP
+.BI -d " dbpath"
+SQLite3 + FTS5 database path in the Inferno namespace for sessions,
+turns, FTS5 search index, and persisted jobs (default
+.BR claw.db ).
+.TP
+.BI -c " llmconn"
+Attach to an existing numeric connection under
+.B /n/llm
+instead of cloning
+.BR /n/llm/clone .
+.SH FILESYSTEM
+.SS Root files
+.TP
+.B ctl
+Read to inspect daemon state
+.RB ( status ,
+.BR model ,
+.BR llmconn ,
+.BR db ,
+.BR session ,
+.BR turns ,
+.BR ctx ,
+.BR max_context ,
+.BR cost ,
+.BR jobs ).
+Write commands:
+.RS
+.TP
+.B reset
+Reset the live
+.IR llmfs (4)
+conversation context and re-apply the system prompt and tool schema.
+.TP
+.BI "model " id
+Switch the active model on the underlying
+.IR llmfs (4)
+connection.
+.TP
+.BI "trim " n
+.PD 0
+.TP
+.BI "trim keep " k
+.PD
+Forward a context trim command to
+.IR llmfs (4).
+.RE
+.TP
+.B status
+Read-only current activity:
+.BR Idle ,
+.BR Thinking ,
+.BI "Running " cmd ,
+or
+.BI "Error " msg .
+.TP
+.B meter
+Read-only FreeHand telemetry line showing turn count, context size,
+cumulative input/output tokens, estimated cost, and elapsed time.
+.TP
+.B ask
+One-shot shortcut for
+.BR req/0 .
+Writing a prompt and closing the writer enqueues a turn; reading
+blocks until the turn finishes and returns the assistant's final
+reply.
+.TP
+.B stream
+Read-only live event stream emitting prompts,
+.B [shell]
+executions, job runs, replies, and meter lines as they happen.
+Reads block when caught up until new events arrive, allowing remote
+terminals or UIs to tail the agent in real time.
+.TP
+.B memory
+Write an FTS5 search query; subsequent reads return up to 20 ranked
+tab-separated matches
+.RI ( rowid ,
+.IR role ,
+.IR snippet )
+from
+.BR turns_fts .
+.TP
+.B clone
+Opening and reading
+.B clone
+allocates a private client request slot
+.BI /n/claw/req/ n
+and returns its decimal id
+.IR n .
+.SS Per-client requests (req/\fIn\fP)
+.TP
+.B ctl
+Read to inspect slot id, state
+.RB ( Idle ", " Queued ", " Running ", " Done ", " Error ),
+and mode.
+Write
+.B "mode voice"
+or
+.B "mode text"
+to toggle concise spoken-response guidance, or
+.B reset
+to clear the slot.
+.TP
+.B prompt
+Write prompt text (offset 0 clears previous prompt).
+Closing the writer enqueues the prompt on the shared Claw brain.
+.TP
+.B reply
+Read-only. Blocks while the request is
+.B Queued
+or
+.BR Running ,
+then returns the assistant's final reply (or a Styx error on failure).
+.SS Scheduled background jobs (jobs/)
+Jobs are persisted in the SQLite
+.B jobs
+table and reloaded automatically across daemon restarts.
+A 1-second ticker checks enabled jobs and enqueues due prompts onto
+the shared worker queue.
+.TP
+.B jobs/clone
+Open and read to allocate a new job slot
+.BI /n/claw/jobs/ j
+and return its decimal id
+.IR j .
+.TP
+.BI jobs/ j /ctl
+Read to inspect
+.BR id ,
+.BR name ,
+.BR interval ,
+.BR oneshot ,
+.BR enabled ,
+.BR runs ,
+.BR next_in ,
+and
+.BR status .
+Write one or more newline-separated commands:
+.RS
+.TP
+.BI "name " s
+Set a human-readable job name.
+.TP
+.BI "every " secs
+Schedule recurring execution every
+.I secs
+seconds.
+.TP
+.BI "once " secs
+Schedule a one-shot execution
+.I secs
+seconds from now (enables the job and disables it after firing).
+.TP
+.B enable
+.PD 0
+.TP
+.B disable
+.PD
+Enable or pause scheduling.
+.TP
+.B run
+Enqueue the job immediately.
+.TP
+.B remove
+.PD 0
+.TP
+.B delete
+.PD
+Delete the job from memory and SQLite.
+.RE
+.TP
+.BI jobs/ j /prompt
+Read/write the prompt text submitted to Claw when the job fires.
+.TP
+.BI jobs/ j /output
+Read-only reply produced by the most recent run.
+.TP
+.BI jobs/ j /status
+Read-only job state
+.RB ( Idle ", " Queued ", " Running ", " Done ", " Error ).
+.SH EXAMPLES
+Start, export, and register
+.I clawfs
+on a host with
+.IR llmfs (4)
+mounted at
+.BR /n/llm :
+.IP
+.EX
+mkdir -p /n/claw
+clawfs -m /n/claw -d /usr/inferno/claw.db
+listen -A -v tcp!*!6673 {export /n/claw &}
+echo 'tcp!192.168.0.201!6673 resource claw proto styx auth none persist 1' > /mnt/registry/new
+.EE
+.PP
+Query from any remote host using plain 9P file operations:
+.IP
+.EX
+mount -A tcp!192.168.0.201!6673 /n/claw
+id=`{cat /n/claw/clone}
+echo 'List services in /mnt/registry/index.' > /n/claw/req/$id/prompt
+cat /n/claw/req/$id/reply
+.EE
+.PP
+Schedule a recurring background job every 5 minutes:
+.IP
+.EX
+j=`{cat /n/claw/jobs/clone}
+echo 'Check /mnt/registry/index and report if any node went offline.' > /n/claw/jobs/$j/prompt
+echo 'name healthcheck' > /n/claw/jobs/$j/ctl
+echo 'every 300' > /n/claw/jobs/$j/ctl
+echo 'enable' > /n/claw/jobs/$j/ctl
+.EE
+.PP
+Tail live activity from another terminal or host:
+.IP
+.EX
+cat /n/claw/stream
+.EE
+.SH SOURCE
+.B clawfs.b
+(in
+.BR limbo-claw )
+.SH "SEE ALSO"
+.IR claw (1),
+.IR voice (1),
+.IR llmfs (4),
+.IR registry (4),
+.IR styxservers (2)
