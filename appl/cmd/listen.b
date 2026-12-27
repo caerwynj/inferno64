@@ -25,6 +25,7 @@ badmodule(p: string)
 
 serverkey: ref Keyring->Authinfo;
 verbose := 0;
+keepalivems := 0;
 
 init(drawctxt: ref Draw->Context, argv: list of string)
 {
@@ -50,7 +51,7 @@ init(drawctxt: ref Draw->Context, argv: list of string)
 	doauth := 1;
 	synchronous := 0;
 	trusted := 0;
-	arg->setusage("listen [-i {initscript}] [-Ast] [-k keyfile] [-a alg]... addr command [arg...]");
+	arg->setusage("listen [-i {initscript}] [-Ast] [-k keyfile] [-K keepalivems] [-a alg]... addr command [arg...]");
 	while ((opt := arg->opt()) != 0) {
 		case opt {
 		'a' =>
@@ -62,6 +63,8 @@ init(drawctxt: ref Draw->Context, argv: list of string)
 			keyfile = arg->earg();
 			if (! (keyfile[0] == '/' || (len keyfile > 2 &&  keyfile[0:2] == "./")))
 				keyfile = "/usr/" + user() + "/keyring/" + keyfile;
+		'K' =>
+			keepalivems = int arg->earg();
 		'i' =>
 			initscript = arg->earg();
 		'v' =>
@@ -203,8 +206,12 @@ listener(listench: chan of (int, ref Dial->Connection), c: ref Dial->Connection,
 		if (nc.dfd == nil)
 			sys->fprint(stderr(), "listen: cannot open %s: %r\n", nc.dir + "/data");
 		else{
-			if(nc.cfd != nil)
-				sys->fprint(nc.cfd, "keepalive");
+			if(nc.cfd != nil){
+				if(keepalivems > 0)
+					sys->fprint(nc.cfd, "keepalive %d", keepalivems);
+				else
+					sys->fprint(nc.cfd, "keepalive");
+			}
 			listench <-= (0, nc);
 		}
 	}

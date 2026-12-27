@@ -401,14 +401,30 @@ so_mustbind(int restricted, int port)
 void
 so_keepalive(int fd, int ms)
 {
-	int on;
+	int on, idle, intvl, cnt;
 
 	on = 1;
 	setsockopt(fd, SOL_SOCKET, SO_KEEPALIVE, (char*)&on, sizeof(on));
+	if(ms <= 0)
+		idle = 20;
+	else {
+		idle = (ms + 999) / 1000;
+		if(idle < 1)
+			idle = 1;
+	}
+	intvl = idle / 3;
+	if(intvl < 2)
+		intvl = 2;
+	if(intvl > 10)
+		intvl = 10;
+	cnt = 3;
 #ifdef TCP_KEEPIDLE
-	if(ms <= 120000)
-		ms = 120000;
-	ms /= 1000;
-	setsockopt(fd, IPPROTO_TCP, TCP_KEEPIDLE, (char*)&ms, sizeof(ms));
+	setsockopt(fd, IPPROTO_TCP, TCP_KEEPIDLE, (char*)&idle, sizeof(idle));
+#endif
+#ifdef TCP_KEEPINTVL
+	setsockopt(fd, IPPROTO_TCP, TCP_KEEPINTVL, (char*)&intvl, sizeof(intvl));
+#endif
+#ifdef TCP_KEEPCNT
+	setsockopt(fd, IPPROTO_TCP, TCP_KEEPCNT, (char*)&cnt, sizeof(cnt));
 #endif
 }
