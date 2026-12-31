@@ -1,0 +1,45 @@
+.TH SCREENSHOT 1
+.SH NAME
+screenshot \- capture the Inferno display to an image file
+.SH SYNOPSIS
+.B screenshot
+[
+.B -p
+] [
+.BI -r " x0,y0,x1,y1"
+] [
+.I outfile
+]
+.SH DESCRIPTION
+.I Screenshot
+captures the current
+.IR draw (3)
+screen image and writes it to
+.I outfile
+(or standard output if omitted or
+.BR - ).
+.PP
+By default,
+.I screenshot
+writes a compressed Inferno
+.IR image (6)
+.RB ( .bit )
+file using
+.BR Display.writeimage .
+With
+.BR -p ,
+it converts the image to 24-bit RGB and writes a binary PPM
+.RB ( P6 )
+file.
+.PP
+The
+.B -r
+option crops the capture to the rectangle
+.RI ( x0 , y0 )–( x1 , y1 ),
+clipped to the screen bounds.
+.SH SOURCE
+.B /appl/cmd/screenshot.b
+.SH SEE ALSO
+.IR draw-display (2),
+.IR draw-image (2),
+.IR image (6)

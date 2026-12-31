@@ -121,6 +121,14 @@ connection.
 .PD
 Forward a context trim command to
 .IR llmfs (4).
+.TP
+.BI "compact " [keep]
+Summarize older conversation turns (keeping the most recent
+.I keep
+turns, default 6, aligned on non-tool boundaries) using a temporary
+.IR llmfs (4)
+session, store the condensed summary in the live system prompt and SQLite transcript, and drop the summarized turns via
+.BR "trim keep" .
 .RE
 .TP
 .B status

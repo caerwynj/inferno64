@@ -10,7 +10,7 @@ implement Clawfs;
 #   clawfs [-D] [-m mntpt] [-d dbpath] [-c llmconn]
 #
 # Hierarchy (mounted at /n/claw):
-#   /ctl                 R: daemon summary; W: reset | model <id> | trim keep <k> | trim <n>
+#   /ctl                 R: daemon summary; W: reset | model <id> | trim keep <k> | trim <n> | compact [keep]
 #   /status              R: Idle | Thinking | Running <cmd> | Error <msg>
 #   /meter               R: current FreeHand telemetry line
 #   /ask                 W: prompt (close queues turn); R: blocks for reply (shorthand for req/0)
@@ -69,7 +69,7 @@ SIdle, SQueued, SRunning, SDone, SError: con iota;
 snames := array[] of { "Idle", "Queued", "Running", "Done", "Error" };
 
 # Work item kinds
-WReq, WJob, WReset, WModel, WShellJob: con iota;
+WReq, WJob, WReset, WModel, WShellJob, WCompact: con iota;
 
 ReqSlot: adt {
 	id:        int;
@@ -903,6 +903,148 @@ emit_event(evch: chan of string, line: string)
 	}
 }
 
+list_turn_ids(): array of int
+{
+	mdir := sprint("/n/llm/%s/messages", llmconn);
+	fd := sys->open(mdir, Sys->OREAD);
+	if(fd == nil)
+		return array[0] of int;
+	ids := array[64] of int;
+	cnt := 0;
+	for(;;) {
+		(n, a) := sys->dirread(fd);
+		if(n <= 0)
+			break;
+		for(i := 0; i < len a; i++) {
+			nm := a[i].name;
+			if(nm == "clone")
+				continue;
+			idx := int nm;
+			if(idx >= 0 && string idx == nm) {
+				if(cnt >= len ids) {
+					nids := array[len ids * 2] of int;
+					nids[0:] = ids;
+					ids = nids;
+				}
+				ids[cnt++] = idx;
+			}
+		}
+	}
+	res := ids[0:cnt];
+	# Insertion sort ascending
+	for(i := 1; i < len res; i++) {
+		k := res[i];
+		j := i - 1;
+		while(j >= 0 && res[j] > k) {
+			res[j+1] = res[j];
+			j--;
+		}
+		res[j+1] = k;
+	}
+	return res;
+}
+
+compact_context(keep: int, evch: chan of string): string
+{
+	if(keep < 0)
+		keep = 0;
+	ids := list_turn_ids();
+	if(len ids <= keep || len ids <= 2) {
+		emit_event(evch, sprint("[clawfs] compact: %d turns <= keep %d (nothing to compact)\n", len ids, keep));
+		return nil;
+	}
+	before_ctx := estimate_context_tokens();
+	cut := len ids - keep;
+	# Avoid splitting an assistant(tool_calls) / tool turn sequence
+	while(cut < len ids && read_field(ids[cut], "role") == "tool")
+		cut++;
+	if(cut <= 0) {
+		emit_event(evch, "[clawfs] compact: no compactable turn boundary\n");
+		return nil;
+	}
+	keep_actual := len ids - cut;
+
+	# Build condensed transcript of turns [0..cut-1]
+	transcript := "";
+	(prev_sys, nil) := read_all(sprint("/n/llm/%s/system", llmconn));
+	marker := "\n\n## Compacted Prior Context\n";
+	(base_sys, existing_mem) := str->splitstrl(prev_sys, marker);
+	if(existing_mem != nil && len existing_mem > len marker)
+		transcript += "[previous compacted memory]\n" + existing_mem[len marker:] + "\n\n";
+
+	for(i := 0; i < cut; i++) {
+		tid := ids[i];
+		role := trimws(read_field(tid, "role"));
+		body := trimws(read_field(tid, "content"));
+		if(len body > 1200)
+			body = body[:1200] + "... [truncated]";
+		if(body != "")
+			transcript += sprint("[%d %s] %s\n", tid, role, body);
+		if(len transcript > 32000) {
+			transcript = transcript[:32000] + "\n... [transcript truncated]\n";
+			break;
+		}
+	}
+
+	# Summarize via a temporary /n/llm/clone slot
+	cfd := sys->open("/n/llm/clone", Sys->OREAD);
+	if(cfd == nil)
+		return sprint("compact: open /n/llm/clone: %r");
+	buf := array[32] of byte;
+	n := sys->read(cfd, buf, len buf);
+	if(n <= 0)
+		return "compact: read /n/llm/clone failed";
+	tmpconn := trimws(string buf[0:n]);
+	tbase := sprint("/n/llm/%s", tmpconn);
+	if(model_name != "")
+		write_full(tbase + "/ctl", "model " + model_name);
+	write_full(tbase + "/system",
+		"You are a conversation memory compactor. Produce a concise, factual summary of the conversation below " +
+		"(bullet points, max ~350 words) preserving key user goals, decisions, file paths, commands run, bugs fixed, " +
+		"facts discovered, and any open tasks. Output only the summary.");
+
+	mcfd := sys->open(tbase + "/messages/clone", Sys->OREAD);
+	if(mcfd == nil) {
+		write_full(tbase + "/ctl", "reset");
+		return sprint("compact: open %s/messages/clone: %r", tbase);
+	}
+	mbuf := array[16] of byte;
+	mn := sys->read(mcfd, mbuf, len mbuf);
+	if(mn <= 0) {
+		write_full(tbase + "/ctl", "reset");
+		return "compact: alloc temp turn failed";
+	}
+	ut := int trimws(string mbuf[0:mn]);
+	write_full(sprint("%s/messages/%d/role", tbase, ut), "user");
+	write_full(sprint("%s/messages/%d/content", tbase, ut), "Compact this conversation history:\n\n" + transcript);
+
+	serr := write_full(tbase + "/ctl", "send");
+	if(serr != nil) {
+		write_full(tbase + "/ctl", "reset");
+		return "compact: send: " + serr;
+	}
+	(finish, ferr) := read_all(sprint("%s/messages/%d/finish_reason", tbase, ut + 1));
+	(summary, serr2) := read_all(sprint("%s/messages/%d/content", tbase, ut + 1));
+	write_full(tbase + "/ctl", "reset");
+	if(ferr != nil || serr2 != nil || trimws(finish) == "error" || trimws(summary) == "")
+		return "compact: summarization failed";
+
+	summary = trimws(summary);
+	# Update system prompt with compacted memory block and trim older turns
+	if(base_sys == nil || base_sys == "")
+		base_sys = build_system_prompt();
+	write_full(sprint("/n/llm/%s/system", llmconn), base_sys + marker + summary + "\n");
+	terr := write_full(sprint("/n/llm/%s/ctl", llmconn), sprint("trim keep %d", keep_actual));
+	if(terr != nil)
+		return "compact: trim keep: " + terr;
+
+	last_ctx = estimate_context_tokens();
+	db_log_turn(-1, "system", "[compact] " + summary, "", "", "compact", 0, last_ctx, cum_cost);
+	emit_event(evch, sprint("[clawfs] compacted %d older turns (kept %d); ctx ~%d -> ~%d tokens\n",
+		cut, keep_actual, before_ctx, last_ctx));
+	return nil;
+}
+
 worker(workch: chan of ref WorkItem, donech: chan of ref WorkDone, evch: chan of string)
 {
 	for(;;) {
@@ -922,6 +1064,18 @@ worker(workch: chan of ref WorkItem, donech: chan of ref WorkDone, evch: chan of
 				model_name = wi.prompt;
 			emit_event(evch, sprint("[clawfs] model -> %s\n", model_name));
 			donech <-= ref WorkDone(WModel, 0, model_name, err);
+			continue;
+		}
+		if(wi.kind == WCompact) {
+			brain_status = "Compacting";
+			err := compact_context(wi.id, evch);
+			if(err != nil) {
+				brain_status = "Error " + err;
+				emit_event(evch, sprint("[clawfs] compact ERROR: %s\n", err));
+			} else {
+				brain_status = "Idle";
+			}
+			donech <-= ref WorkDone(WCompact, 0, "ok", err);
 			continue;
 		}
 
@@ -1684,6 +1838,14 @@ serveloop(tchan: chan of ref Tmsg, srv: ref Styxserver, pidc: chan of int,
 							srv.reply(ref Rmsg.Error(m.tag, cerr));
 						else
 							srv.reply(ref Rmsg.Write(m.tag, len m.data));
+					"compact" =>
+						keep := 6;
+						if(nt >= 2)
+							keep = int hd tl toks;
+						if(keep < 0)
+							keep = 0;
+						workq = append_work(workq, ref WorkItem(WCompact, keep, "", 0));
+						srv.reply(ref Rmsg.Write(m.tag, len m.data));
 					* =>
 						srv.reply(ref Rmsg.Error(m.tag, "unknown ctl command"));
 					}

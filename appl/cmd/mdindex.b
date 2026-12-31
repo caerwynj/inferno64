@@ -1,15 +1,24 @@
 implement Mdindex;
 
 #
-# mdindex: Build a SQLite3 FTS5 index of Markdown files (e.g. an Obsidian vault)
-# using Inferno's builtin $Sqlite module.
+# mdindex: Build or incrementally update a SQLite3 FTS5 + wikilinks index of
+# Markdown files (e.g. an Obsidian vault) using Inferno's builtin $Sqlite module.
 #
-# Usage: mdindex [-o dbpath] [-r rootdir] [-p pathprefix]
-# Defaults: -o /usr/inferno/obsidian.db -r /tmp/obsidian_sync
+# Usage:
+#   mdindex [-i] [-w] [-o dbpath] [-r rootdir] [-p pathprefix]
+#
+# Flags:
+#   -i   Incremental update (preserves existing note IDs, topics, note_topics,
+#        and categorization_runs; only updates changed/new files)
+#   -w   Rebuild wikilinks table in-place from existing notes table (no disk scan)
+#   -o   SQLite database path (default: /usr/inferno/obsidian.db)
+#   -r   Markdown vault root directory (default: /tmp/obsidian_sync)
+#   -p   Recorded path prefix (optional)
 #
 
 include "sys.m";
 	sys: Sys;
+	sprint: import sys;
 include "draw.m";
 include "readdir.m";
 	readdir: Readdir;
@@ -20,8 +29,12 @@ Mdindex: module {
 	init: fn(ctxt: ref Draw->Context, args: list of string);
 };
 
-total := 0;
+added := 0;
+updated := 0;
+skipped := 0;
+linkcount := 0;
 errors := 0;
+incremental := 0;
 pathprefix := "";
 
 exec(db: ref Sqlite->Conn, sql: string): int
@@ -77,7 +90,6 @@ read_all(path: string): (string, int)
 	if(totalbytes == 0)
 		return ("", 0);
 
-	# Reverse and assemble
 	rev: list of array of byte;
 	for(; chunks != nil; chunks = tl chunks)
 		rev = hd chunks :: rev;
@@ -103,7 +115,6 @@ trim(s: string): string
 	return s[i:j];
 }
 
-# Extract YAML frontmatter tags (if present) and inline #tags
 extract_tags(content: string): string
 {
 	tags := "";
@@ -111,7 +122,6 @@ extract_tags(content: string): string
 	if(lines == nil)
 		return "";
 
-	# Check YAML frontmatter starting with ---
 	first := trim(hd lines);
 	if(first == "---"){
 		lines = tl lines;
@@ -126,7 +136,6 @@ extract_tags(content: string): string
 				in_tags = 1;
 				rest := trim(ln[5:]);
 				if(len rest > 0){
-					# Inline array like [a, b] or single tag
 					if(len rest >= 2 && rest[0] == '[' && rest[len rest - 1] == ']')
 						rest = rest[1:len rest - 1];
 					(nil, parts) := sys->tokenize(rest, ", \t");
@@ -159,6 +168,83 @@ extract_tags(content: string): string
 	return tags;
 }
 
+# Extract Obsidian [[target]] / [[target|alias]] / [[target#heading]] wikilinks
+index_wikilinks(db: ref Sqlite->Conn, src_id: int, body: string)
+{
+	(dst, drc) := sqlite->prepare(db, "DELETE FROM wikilinks WHERE src_id = ?1;");
+	if(drc == Sqlite->OK && dst != nil){
+		sqlite->bind_int(dst, 1, src_id);
+		sqlite->step(dst);
+		sqlite->finalize(dst);
+	}
+	if(body == nil || len body < 4)
+		return;
+
+	n := len body;
+	for(i := 0; i + 3 < n; i++){
+		if(body[i] == '[' && body[i+1] == '['){
+			start := i + 2;
+			j := start;
+			while(j + 1 < n && !(body[j] == ']' && body[j+1] == ']') && body[j] != '\n')
+				j++;
+			if(j + 1 < n && body[j] == ']' && body[j+1] == ']'){
+				raw := body[start:j];
+				# Strip |alias or #heading
+				end := len raw;
+				for(k := 0; k < end; k++){
+					if(raw[k] == '|' || raw[k] == '#'){
+						end = k;
+						break;
+					}
+				}
+				target := trim(raw[0:end]);
+				if(len target > 0){
+					(ist, irc) := sqlite->prepare(db,
+						"INSERT OR IGNORE INTO wikilinks(src_id, dst_title) VALUES (?1, ?2);");
+					if(irc == Sqlite->OK && ist != nil){
+						sqlite->bind_int(ist, 1, src_id);
+						sqlite->bind_text(ist, 2, target);
+						if(sqlite->step(ist) == Sqlite->DONE)
+							linkcount++;
+						sqlite->finalize(ist);
+					}
+				}
+				i = j + 1;
+			}
+		}
+	}
+}
+
+lookup_note(db: ref Sqlite->Conn, recpath: string): (int, int, big)
+{
+	(st, rc) := sqlite->prepare(db, "SELECT id, mtime, size FROM notes WHERE path = ?1;");
+	if(rc != Sqlite->OK || st == nil)
+		return (-1, 0, big 0);
+	sqlite->bind_text(st, 1, recpath);
+	id := -1;
+	mt := 0;
+	sz := big 0;
+	if(sqlite->step(st) == Sqlite->ROW){
+		id = sqlite->column_int(st, 0);
+		mt = sqlite->column_int(st, 1);
+		sz = sqlite->column_big(st, 2);
+	}
+	sqlite->finalize(st);
+	return (id, mt, sz);
+}
+
+last_insert_id(db: ref Sqlite->Conn): int
+{
+	(st, rc) := sqlite->prepare(db, "SELECT last_insert_rowid();");
+	if(rc != Sqlite->OK || st == nil)
+		return -1;
+	id := -1;
+	if(sqlite->step(st) == Sqlite->ROW)
+		id = sqlite->column_int(st, 0);
+	sqlite->finalize(st);
+	return id;
+}
+
 walk(db: ref Sqlite->Conn, root: string, rel: string)
 {
 	dir := root;
@@ -188,6 +274,20 @@ walk(db: ref Sqlite->Conn, root: string, rel: string)
 		if(!has_md_ext(e.name))
 			continue;
 
+		recpath := erel;
+		if(len pathprefix > 0)
+			recpath = pathprefix + "/" + erel;
+
+		old_id := -1;
+		if(incremental){
+			(oid, omt, osz) := lookup_note(db, recpath);
+			if(oid > 0 && omt == e.mtime && osz == e.length){
+				skipped++;
+				continue;
+			}
+			old_id = oid;
+		}
+
 		(body, rrc) := read_all(full);
 		if(rrc < 0){
 			sys->fprint(sys->fildes(2), "mdindex: read %s failed: %r\n", full);
@@ -197,33 +297,145 @@ walk(db: ref Sqlite->Conn, root: string, rel: string)
 
 		title := strip_md_ext(e.name);
 		tags := extract_tags(body);
-		recpath := erel;
-		if(len pathprefix > 0)
-			recpath = pathprefix + "/" + erel;
 
-		(st, prc) := sqlite->prepare(db,
-			"INSERT INTO notes(folder, title, path, tags, mtime, size, body) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7);");
-		if(prc != Sqlite->OK || st == nil){
-			sys->fprint(sys->fildes(2), "mdindex: prepare failed for %s (%d)\n", erel, prc);
-			errors++;
-			continue;
+		if(old_id > 0){
+			(st, prc) := sqlite->prepare(db,
+				"UPDATE notes SET folder=?1, title=?2, tags=?3, mtime=?4, size=?5, body=?6 WHERE id=?7;");
+			if(prc != Sqlite->OK || st == nil){
+				sys->fprint(sys->fildes(2), "mdindex: update prepare failed for %s (%d)\n", erel, prc);
+				errors++;
+				continue;
+			}
+			sqlite->bind_text(st, 1, rel);
+			sqlite->bind_text(st, 2, title);
+			sqlite->bind_text(st, 3, tags);
+			sqlite->bind_int(st, 4, e.mtime);
+			sqlite->bind_big(st, 5, e.length);
+			sqlite->bind_text(st, 6, body);
+			sqlite->bind_int(st, 7, old_id);
+			src := sqlite->step(st);
+			sqlite->finalize(st);
+			if(src != Sqlite->DONE){
+				sys->fprint(sys->fildes(2), "mdindex: update failed for %s (%d)\n", erel, src);
+				errors++;
+				continue;
+			}
+			index_wikilinks(db, old_id, body);
+			updated++;
+		} else {
+			(st, prc) := sqlite->prepare(db,
+				"INSERT INTO notes(folder, title, path, tags, mtime, size, body) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7);");
+			if(prc != Sqlite->OK || st == nil){
+				sys->fprint(sys->fildes(2), "mdindex: prepare failed for %s (%d)\n", erel, prc);
+				errors++;
+				continue;
+			}
+			sqlite->bind_text(st, 1, rel);
+			sqlite->bind_text(st, 2, title);
+			sqlite->bind_text(st, 3, recpath);
+			sqlite->bind_text(st, 4, tags);
+			sqlite->bind_int(st, 5, e.mtime);
+			sqlite->bind_big(st, 6, e.length);
+			sqlite->bind_text(st, 7, body);
+			src := sqlite->step(st);
+			sqlite->finalize(st);
+			if(src != Sqlite->DONE){
+				sys->fprint(sys->fildes(2), "mdindex: insert failed for %s (%d)\n", erel, src);
+				errors++;
+				continue;
+			}
+			nid := last_insert_id(db);
+			if(nid > 0)
+				index_wikilinks(db, nid, body);
+			added++;
 		}
-		sqlite->bind_text(st, 1, rel);
-		sqlite->bind_text(st, 2, title);
-		sqlite->bind_text(st, 3, recpath);
-		sqlite->bind_text(st, 4, tags);
-		sqlite->bind_int(st, 5, e.mtime);
-		sqlite->bind_big(st, 6, e.length);
-		sqlite->bind_text(st, 7, body);
-		src := sqlite->step(st);
-		sqlite->finalize(st);
-		if(src != Sqlite->DONE){
-			sys->fprint(sys->fildes(2), "mdindex: insert failed for %s (%d)\n", erel, src);
-			errors++;
-			continue;
-		}
-		total++;
 	}
+}
+
+rebuild_wikilinks(db: ref Sqlite->Conn)
+{
+	exec(db, "DELETE FROM wikilinks;");
+	(st, rc) := sqlite->prepare(db, "SELECT id, body FROM notes ORDER BY id;");
+	if(rc != Sqlite->OK || st == nil)
+		return;
+	ids := array[256] of int;
+	bodies := array[256] of string;
+	n := 0;
+	for(;;){
+		src := sqlite->step(st);
+		if(src != Sqlite->ROW)
+			break;
+		if(n >= len ids){
+			ni := array[len ids * 2] of int;
+			ni[0:] = ids;
+			ids = ni;
+			nb := array[len bodies * 2] of string;
+			nb[0:] = bodies;
+			bodies = nb;
+		}
+		ids[n] = sqlite->column_int(st, 0);
+		bodies[n] = sqlite->column_text(st, 1);
+		n++;
+	}
+	sqlite->finalize(st);
+
+	for(i := 0; i < n; i++)
+		index_wikilinks(db, ids[i], bodies[i]);
+	sys->print("rebuilt wikilinks across %d notes: %d links\n", n, linkcount);
+}
+
+ensure_schema(db: ref Sqlite->Conn)
+{
+	if(exec(db,
+		"CREATE TABLE IF NOT EXISTS notes (" +
+		"  id INTEGER PRIMARY KEY," +
+		"  folder TEXT NOT NULL," +
+		"  title TEXT NOT NULL," +
+		"  path TEXT NOT NULL UNIQUE," +
+		"  tags TEXT NOT NULL," +
+		"  mtime INTEGER NOT NULL," +
+		"  size INTEGER NOT NULL," +
+		"  body TEXT NOT NULL" +
+		");") != Sqlite->OK)
+		raise "fail:schema";
+
+	if(exec(db,
+		"CREATE VIRTUAL TABLE IF NOT EXISTS notes_fts USING fts5(" +
+		"  folder," +
+		"  title," +
+		"  tags," +
+		"  body," +
+		"  content='notes'," +
+		"  content_rowid='id'," +
+		"  tokenize='porter unicode61'" +
+		");") != Sqlite->OK)
+		raise "fail:fts5";
+
+	exec(db,
+		"CREATE TRIGGER IF NOT EXISTS notes_ai AFTER INSERT ON notes BEGIN " +
+		"  INSERT INTO notes_fts(rowid, folder, title, tags, body) " +
+		"  VALUES (new.id, new.folder, new.title, new.tags, new.body); " +
+		"END;");
+	exec(db,
+		"CREATE TRIGGER IF NOT EXISTS notes_ad AFTER DELETE ON notes BEGIN " +
+		"  INSERT INTO notes_fts(notes_fts, rowid, folder, title, tags, body) " +
+		"  VALUES ('delete', old.id, old.folder, old.title, old.tags, old.body); " +
+		"END;");
+	exec(db,
+		"CREATE TRIGGER IF NOT EXISTS notes_au AFTER UPDATE ON notes BEGIN " +
+		"  INSERT INTO notes_fts(notes_fts, rowid, folder, title, tags, body) " +
+		"  VALUES ('delete', old.id, old.folder, old.title, old.tags, old.body); " +
+		"  INSERT INTO notes_fts(rowid, folder, title, tags, body) " +
+		"  VALUES (new.id, new.folder, new.title, new.tags, new.body); " +
+		"END;");
+
+	exec(db,
+		"CREATE TABLE IF NOT EXISTS wikilinks (" +
+		"  src_id INTEGER NOT NULL," +
+		"  dst_title TEXT NOT NULL," +
+		"  PRIMARY KEY (src_id, dst_title)" +
+		");");
+	exec(db, "CREATE INDEX IF NOT EXISTS idx_wikilinks_dst ON wikilinks(dst_title);");
 }
 
 init(nil: ref Draw->Context, args: list of string)
@@ -239,6 +451,8 @@ init(nil: ref Draw->Context, args: list of string)
 
 	dbpath := "/usr/inferno/obsidian.db";
 	rootdir := "/tmp/obsidian_sync";
+	wikionly := 0;
+	incremental = 0;
 	pathprefix = "";
 
 	if(args != nil)
@@ -246,7 +460,12 @@ init(nil: ref Draw->Context, args: list of string)
 	while(args != nil){
 		a := hd args;
 		args = tl args;
-		if(a == "-o" && args != nil){
+		if(a == "-i"){
+			incremental = 1;
+		} else if(a == "-w"){
+			wikionly = 1;
+			incremental = 1;
+		} else if(a == "-o" && args != nil){
 			dbpath = hd args;
 			args = tl args;
 		} else if(a == "-r" && args != nil){
@@ -256,12 +475,13 @@ init(nil: ref Draw->Context, args: list of string)
 			pathprefix = hd args;
 			args = tl args;
 		} else {
-			sys->fprint(sys->fildes(2), "usage: mdindex [-o dbpath] [-r rootdir] [-p pathprefix]\n");
+			sys->fprint(sys->fildes(2), "usage: mdindex [-i] [-w] [-o dbpath] [-r rootdir] [-p pathprefix]\n");
 			raise "fail:usage";
 		}
 	}
 
-	sys->remove(dbpath);
+	if(!incremental && !wikionly)
+		sys->remove(dbpath);
 
 	(db, rc) := sqlite->open(dbpath);
 	if(rc != Sqlite->OK || db == nil){
@@ -271,55 +491,20 @@ init(nil: ref Draw->Context, args: list of string)
 
 	exec(db, "PRAGMA synchronous = OFF;");
 	exec(db, "PRAGMA journal_mode = MEMORY;");
-
-	if(exec(db,
-		"CREATE TABLE notes (" +
-		"  id INTEGER PRIMARY KEY," +
-		"  folder TEXT NOT NULL," +
-		"  title TEXT NOT NULL," +
-		"  path TEXT NOT NULL UNIQUE," +
-		"  tags TEXT NOT NULL," +
-		"  mtime INTEGER NOT NULL," +
-		"  size INTEGER NOT NULL," +
-		"  body TEXT NOT NULL" +
-		");") != Sqlite->OK)
-		raise "fail:schema";
-
-	if(exec(db,
-		"CREATE VIRTUAL TABLE notes_fts USING fts5(" +
-		"  folder," +
-		"  title," +
-		"  tags," +
-		"  body," +
-		"  content='notes'," +
-		"  content_rowid='id'," +
-		"  tokenize='porter unicode61'" +
-		");") != Sqlite->OK)
-		raise "fail:fts5";
-
-	exec(db,
-		"CREATE TRIGGER notes_ai AFTER INSERT ON notes BEGIN " +
-		"  INSERT INTO notes_fts(rowid, folder, title, tags, body) " +
-		"  VALUES (new.id, new.folder, new.title, new.tags, new.body); " +
-		"END;");
-	exec(db,
-		"CREATE TRIGGER notes_ad AFTER DELETE ON notes BEGIN " +
-		"  INSERT INTO notes_fts(notes_fts, rowid, folder, title, tags, body) " +
-		"  VALUES ('delete', old.id, old.folder, old.title, old.tags, old.body); " +
-		"END;");
-	exec(db,
-		"CREATE TRIGGER notes_au AFTER UPDATE ON notes BEGIN " +
-		"  INSERT INTO notes_fts(notes_fts, rowid, folder, title, tags, body) " +
-		"  VALUES ('delete', old.id, old.folder, old.title, old.tags, old.body); " +
-		"  INSERT INTO notes_fts(rowid, folder, title, tags, body) " +
-		"  VALUES (new.id, new.folder, new.title, new.tags, new.body); " +
-		"END;");
+	ensure_schema(db);
 
 	exec(db, "BEGIN TRANSACTION;");
-	walk(db, rootdir, "");
+	if(wikionly){
+		rebuild_wikilinks(db);
+	} else {
+		walk(db, rootdir, "");
+	}
 	exec(db, "COMMIT;");
-	exec(db, "INSERT INTO notes_fts(notes_fts) VALUES('optimize');");
+	if(!wikionly)
+		exec(db, "INSERT INTO notes_fts(notes_fts) VALUES('optimize');");
 	sqlite->close(db);
 
-	sys->print("indexed %d markdown files (%d errors) into %s\n", total, errors, dbpath);
+	if(!wikionly)
+		sys->print("mdindex %s: +%d added, ~%d updated, =%d unchanged, %d wikilinks (%d errors)\n",
+			dbpath, added, updated, skipped, linkcount, errors);
 }
