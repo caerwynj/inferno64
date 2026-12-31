@@ -1,0 +1,57 @@
+.TH KGFS 4
+.SH NAME
+kgfs \- 9P Knowledge Graph file server with SPARQL 1.1 and RDFS/Datalog reasoning
+.SH SYNOPSIS
+.B kgfs
+[
+.B -D
+] [
+.BI -m " mntpt"
+] [
+.BI -d " kg.db"
+] [
+.BI -o " obsidian.db"
+] [
+.BI -t " file.ttl"
+]
+.SH DESCRIPTION
+.I Kgfs
+serves a Styx file system exposing a SQLite3-backed RDF triple store,
+SPARQL 1.1 query engine, Turtle loader, Obsidian vault ingester, and
+forward-chaining RDFS/Datalog reasoner.
+.SS Files
+.TP
+.B stats
+Read-only summary of database path, triple count, distinct subjects and predicates, and last reasoning run.
+.TP
+.B query
+Write a SPARQL 1.1 query
+.RB ( PREFIX ,
+.BR "SELECT [DISTINCT]" ,
+.BR OPTIONAL ,
+.BR FILTER ,
+.BR "GROUP BY" ,
+.BR COUNT ,
+.BR "ORDER BY" ,
+.BR LIMIT ,
+or
+.BR "INSERT DATA" );
+subsequent reads return tab-separated results.
+.TP
+.B load
+Write
+.BI "file " path.ttl ,
+.BI "obsidian " obsidian.db ,
+or raw Turtle triples; subsequent reads return the ingestion summary.
+.TP
+.B reason
+Write
+.B rdfs
+or custom Datalog rules
+.RI ( "head :- body" )
+to derive entailed triples to fixpoint; reads return the derivation count.
+.SH SOURCE
+.B /appl/cmd/kgfs.b
+.SH SEE ALSO
+.IR registry (4),
+.IR clawfs (4)

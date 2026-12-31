@@ -1,0 +1,32 @@
+<../../mkconfig
+
+TARG=\
+	turtle.dis\
+	query.dis\
+	triplestore.dis\
+	sparql.dis\
+	sparql11.dis\
+	reasoner.dis\
+	t1.dis\
+	t2.dis\
+
+SYSMODULES=\
+	arg.m\
+	bufio.m\
+	draw.m\
+	hash.m\
+	regex.m\
+	sqlite.m\
+	string.m\
+	sys.m\
+
+MODULES=\
+	turtle.m\
+	query.m\
+	triplestore.m\
+	sparql11.m\
+	reasoner.m\
+
+DISBIN=$ROOT/dis/sparql
+
+<$ROOT/mkfiles/mkdis

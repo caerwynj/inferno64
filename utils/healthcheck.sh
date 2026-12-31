@@ -20,7 +20,7 @@ for run in runs:
     # Find the main command (skip `load std` / setup lines ending in `;`)
     cmd = lines[-1].split()[0]
     for l in lines:
-        if l.startswith(("wm/", "grid/", "ebook/", "spree/", "charon", "tkpaint", "tk-midiplay", "du ")):
+        if l.startswith(("wm/", "grid/", "ebook/", "spree/", "owen/", "charon", "tkpaint", "tk-midiplay", "du ")):
             cmd = l.split()[0]
             break
     if cmd == "du":

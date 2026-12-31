@@ -1,0 +1,31 @@
+<../../mkconfig
+
+TARG=\
+	ndarray.dis\
+	autograd.dis\
+	vecsearch.dis\
+	nanochat.dis\
+	linreg1.dis\
+	linregn.dis\
+	logregn.dis\
+	mlp.dis\
+	plotcost.dis\
+	test_ndarray.dis\
+
+SYSMODULES=\
+	arg.m\
+	bufio.m\
+	draw.m\
+	math.m\
+	rand.m\
+	sqlite.m\
+	string.m\
+	sys.m\
+
+MODULES=\
+	ndarray.m\
+	autograd.m\
+
+DISBIN=$ROOT/dis/ml
+
+<$ROOT/mkfiles/mkdis

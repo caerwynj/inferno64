@@ -1,0 +1,36 @@
+<../../mkconfig
+
+TARG=\
+	xcm.dis\
+	xccm.dis\
+	xc.dis\
+	xcc.dis\
+	xcc_split.dis\
+	sat.dis\
+	puzzles.dis\
+	trie.dis\
+	nqueens.dis\
+	nqueens2.dis\
+	langford.dis\
+	word.dis\
+	board.dis\
+	t1.dis\
+	t2.dis\
+
+SYSMODULES=\
+	arg.m\
+	bufio.m\
+	draw.m\
+	string.m\
+	sys.m\
+	wmclient.m\
+
+MODULES=\
+	xc.m\
+	xcc.m\
+	trie.m\
+	sat.m\
+
+DISBIN=$ROOT/dis/taocp
+
+<$ROOT/mkfiles/mkdis

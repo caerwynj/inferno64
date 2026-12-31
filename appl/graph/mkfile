@@ -1,0 +1,36 @@
+<../../mkconfig
+
+TARG=\
+	graph.dis\
+	basic.dis\
+	io.dis\
+	save.dis\
+	algo.dis\
+	vaultgraph.dis\
+	book.dis\
+	queen.dis\
+	dijk2.dis\
+	dijk3.dis\
+	pq.dis\
+	pq2.dis\
+	basic_module_test.dis\
+
+SYSMODULES=\
+	arg.m\
+	bufio.m\
+	draw.m\
+	math.m\
+	sqlite.m\
+	string.m\
+	sys.m\
+
+MODULES=\
+	graph.m\
+	basic.m\
+	io.m\
+	save.m\
+	graphalgo.m\
+
+DISBIN=$ROOT/dis/graph
+
+<$ROOT/mkfiles/mkdis
