@@ -209,6 +209,9 @@ loop: for (;;) {
 	}
 	if (s.dirfetchpid != -1)
 		kill(s.dirfetchpid);
+	if (top != nil && top.ctxt != nil)
+		top.ctxt.connfd = nil;
+	top = nil;
 	return s.epath;
 }
 

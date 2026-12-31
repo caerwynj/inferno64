@@ -1,0 +1,382 @@
+.TH SPREE-AGENT 1
+.SH NAME
+subagent, delegate \- Spree multi-agent lobby subordinate worker and principal delegation client
+.SH SYNOPSIS
+.B spree/join
+.B -d
+.I /n/spree
+[
+.B -j
+.B watch
+]
+.B 0
+.PP
+.B spree/subagent
+[
+.B -Sv
+] [
+.B -n
+.I name
+] [
+.B -M
+.I model
+] [
+.B -T
+.I tier
+] [
+.B -c
+.I caps
+] [
+.B -x
+.I max_tokens
+] [
+.B -s
+.I spreeaddr
+] [
+.B -m
+.I spreemnt
+] [
+.B -L
+.I llmaddr
+] [
+.B -l
+.I llmmnt
+] [
+.B -P
+.I provider
+] [
+.B -r
+.I regaddr
+]
+.PP
+.B spree/delegate
+[
+.B -lTLWCq
+] [
+.B -n
+.I name
+] [
+.B -M
+.I model
+] [
+.B -t
+.I target
+] [
+.B -c
+.I cap
+] [
+.B -w
+.I secs
+] [
+.B -s
+.I spreeaddr
+] [
+.B -m
+.I spreemnt
+] [
+.B -r
+.I regaddr
+] [
+.B -p
+.I prompt
+]... [
+.I prompt...
+]
+.SH DESCRIPTION
+.B Spree/subagent
+and
+.B spree/delegate
+are Inferno clients for the
+.IR agentlobby (4)
+engine served by
+.IR spree (4).
+Together they implement a tiered multi-agent architecture where a single
+high-capability
+.B principal
+agent (such as
+.IR claw (1)
+or
+.IR clawfs (4))
+offloads routine or parallelizable subtasks to one or more lower-cost or local
+.B subordinate
+worker agents discovered via
+.IR registry (4).
+.SS Subordinate Worker (spree/subagent)
+.B Spree/subagent
+discovers
+.B "resource spree"
+and
+.B "resource llm"
+from
+.B /mnt/registry/index
+(mounting the registry from
+.I regaddr
+if not already mounted), connects to an
+.IR llmfs (4)
+instance, joins
+.B /n/spree/0/ctl
+as a
+.B subordinate
+member using a per-connection alias, and loops waiting for delegated tasks.
+When assigned a task, it executes the prompt against its configured
+.IR llmfs (4)
+model, reports progress, and returns the result, estimated USD cost, and elapsed
+time to the lobby.
+If the Spree connection drops,
+.B subagent
+automatically retries every 3 seconds.
+.PP
+Options to
+.BR spree/subagent :
+.TP
+.BI -n " name"
+Unique agent name in the lobby (default
+.BI sub- pid\fR).
+.TP
+.BI -M " model"
+Override the
+.IR llmfs (4)
+model on this worker's connection (writes
+.BI "model " model
+to
+.BR ctl ).
+If omitted, uses the default model advertised by
+.BR /info .
+.TP
+.BI -T " tier"
+Cost tier advertised to the lobby:
+.BR free ,
+.BR local ,
+.BR lowcost ,
+or
+.BR standard .
+Defaults to
+.B local
+when
+.B /info
+reports zero pricing, otherwise
+.BR lowcost .
+The lobby automatically routes wildcard tasks to
+.BR free / local
+workers before
+.BR lowcost
+workers.
+.TP
+.BI -c " caps"
+Comma-separated capability tags advertised to the lobby
+(default
+.BR general,summarize,extract,classify,format ;
+.B ,shell
+is appended automatically when
+.B -S
+is given).
+.TP
+.BI -x " max_tokens"
+Cap generation length by writing
+.BI "max_tokens " max_tokens
+to
+.IR llmfs (4)
+.B ctl
+before each task (useful for local reasoning models).
+.TP
+.B -S
+Enable bounded Inferno
+.IR sh (1)
+tool calling (up to 6 turns, 30-second timeout per shell command) so the
+subordinate can execute shell and filesystem inspection tasks.
+.TP
+.BI -L " llmaddr"
+Mount a specific
+.IR llmfs (4)
+Styx address (for example, a local
+.B llama.cpp
+node such as
+.BR tcp!192.168.0.61!6701 )
+into the worker's private namespace.
+.TP
+.BI -P " provider"
+Discover a
+.B "resource llm"
+in
+.B /mnt/registry/index
+matching
+.BI "provider " provider
+(e.g.
+.B llama.cpp
+or
+.BR openrouter ).
+.TP
+.BI -l " llmmnt"
+Mount point for an already-mounted
+.IR llmfs (4)
+(default
+.BR /n/llm ).
+.TP
+.BI -s " spreeaddr"
+Explicit Styx dial address for
+.IR spree (4)
+(default: auto-discover
+.B "resource spree"
+via
+.BR /mnt/registry ).
+.TP
+.BI -m " spreemnt"
+Spree mount point (default
+.BR /n/spree ).
+.TP
+.BI -r " regaddr"
+Registry dial address fallback (default
+.BR tcp!192.168.0.201!6675 ).
+.TP
+.B -v
+Enable verbose diagnostic logging on standard error.
+.SS Principal Delegation Client (spree/delegate)
+.B Spree/delegate
+auto-discovers
+.B "resource spree"
+from
+.B /mnt/registry/index
+and lets a principal agent (such as Claw via its shell tool) or a human user
+inspect the lobby, chat, watch events, or delegate one or more tasks in
+parallel.
+.PP
+Modes and options:
+.TP
+.B -l
+List currently connected agents
+.RB ( /n/spree/0/agents ).
+.TP
+.B -T
+List delegated tasks and their status, assignee, cost, and duration
+.RB ( /n/spree/0/tasks ).
+.TP
+.B -L
+Print recent lobby activity log
+.RB ( /n/spree/0/log ).
+.TP
+.B -W
+Join as an
+.B observer
+and stream live lobby events to standard output.
+.TP
+.B -C
+Post the remaining arguments as a lobby chat message.
+.TP
+.BI -n " name"
+Principal name when delegating (default
+.BR claw ).
+Only one principal may be connected to the lobby at a time.
+.TP
+.BI -M " model"
+Principal model label advertised in the lobby (default
+.BR google/gemini-4-neon ).
+.TP
+.BI -t " target"
+Target a specific subordinate by name, or
+.B *
+(default) for automatic cost-tiered dispatch.
+.TP
+.BI -c " cap"
+Require a matching subordinate capability tag (e.g.
+.B shell
+or
+.BR code ),
+or
+.B *
+(default) for any subordinate.
+.TP
+.BI -p " prompt"
+Queue a subtask prompt for parallel execution.
+May be specified multiple times to fan out concurrently across all idle
+subordinates in a single principal session.
+.TP
+.BI -f " file"
+Read a subtask prompt from
+.I file
+(may be specified multiple times for parallel fan-out of large prompts without
+shell quoting limits).
+.TP
+.BI -w " secs"
+Timeout in seconds (default 120); incomplete tasks are cancelled on timeout.
+.TP
+.B -q
+Suppress progress lines on standard error.
+.SS Graphical Observer Client (spree/clients/agentlobby)
+Running
+.B "spree/join -d /n/spree -j watch 0"
+(or
+.BR "spree/join -d /n/spree 0" )
+connects to the lobby as an observer, receives
+.BR "clienttype agentlobby" ,
+and automatically launches the Inferno Tk observer GUI
+.RB ( /dis/spree/clients/agentlobby.dis ).
+Multiple observers may watch simultaneously.
+The window displays connected principals, subordinates (with model, cost tier,
+live busy/idle status, completed count, and cumulative cost), a clickable list
+of delegated tasks with a full prompt/result inspector, a color-coded live
+interaction feed, and a lobby chat bar.
+.SH EXAMPLES
+Start a zero-cost local Qwen3.5-4B subordinate backed by a registered
+.B llama.cpp
+.IR llmfs (4)
+node:
+.EX
+	spree/subagent -n qwen -L tcp!192.168.0.61!6701 -T local \e
+		-c general,summarize,extract,classify,code,format &
+.EE
+.PP
+Start a low-cost OpenRouter subordinate with Inferno shell tool access:
+.EX
+	spree/subagent -n nano-sh -P openrouter -M openai/gpt-4.1-nano \e
+		-T lowcost -S -c general,shell,code &
+.EE
+.PP
+Inspect the lobby roster and delegate a single task (routed to the cheapest
+idle worker):
+.EX
+	spree/delegate -l
+	spree/delegate 'Summarize the key points of Plan 9 namespaces.'
+.EE
+.PP
+Route a shell inspection task to a shell-capable subordinate:
+.EX
+	spree/delegate -c shell 'Count the files in /dis/spree/engines'
+.EE
+.PP
+Fan out three subtasks concurrently across available subordinates:
+.EX
+	spree/delegate \e
+		-p 'Capital of Japan?' \e
+		-p 'Capital of France?' \e
+		-p 'Capital of Italy?'
+.EE
+.SH FILES
+.B /dis/spree/clients/agentlobby.dis
+.br
+.B /dis/spree/subagent.dis
+.br
+.B /dis/spree/delegate.dis
+.br
+.B /n/spree/0/ctl
+.br
+.B /n/spree/0/agents
+.br
+.B /n/spree/0/tasks
+.br
+.B /n/spree/0/log
+.br
+.B /lib/claw/skills/spree.md
+.SH SOURCE
+.B /appl/spree/clients/agentlobby.b
+.br
+.B /appl/spree/clients/subagent.b
+.br
+.B /appl/spree/clients/delegate.b
+.SH "SEE ALSO"
+.IR agentlobby (4),
+.IR spree (4),
+.IR spree-join (1),
+.IR registry (4),
+.IR llmfs (4),
+.IR claw (1),
+.IR clawfs (4)

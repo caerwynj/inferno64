@@ -15,7 +15,7 @@ Because everything is exposed over Styx and registered in the Inferno registry, 
 | :--- | :--- | :--- | :--- |
 | **Camera** (`camfs`) | `tcp!192.168.0.25!6666` | `resource camera proto styx auth none sysname camera model c930e file image.jpg` | `image.jpg`, `ctl` |
 | **Microphone** (`#A`) | `tcp!192.168.0.25!6667` | `resource audio proto styx auth none sysname camera mic c930e` | `audio`, `audioctl` |
-| **Projector** (`worktopfs`) | `tcp!192.168.0.25!6668` | `resource projector service worktop size 1360x768 proto styx auth none sysname camera` | `ctl`, `info` |
+| **Projector** (`worktopfs`) | `tcp!192.168.0.25!6668` | `resource projector service worktop size 1360x768 proto styx auth none sysname camera` | `ctl`, `info`, `img` |
 
 ### Discovering Services From Any Inferno Node
 
@@ -102,6 +102,9 @@ cat /n/remote/image.jpg > /tmp/snap.jpg
   - **Read:** Returns a concise command syntax reference.
   - **Idempotent updates:** Re-writing an existing `id=<name>` updates that object in place without creating duplicates.
   - **Hallucination-safe validation:** Unknown commands, unknown keys, missing required fields, malformed numbers, bad `#RRGGBB` colors, or unterminated quotes fail the Styx `write()` with a clear error string without corrupting `/dev/draw`.
+- **`img`** (`-rw-rw-rw-`):
+  - **Write:** Stream a raw `.jpg`, `.png`, or `.gif` image (up to 16 MB) from any node on the Inferno network (e.g. `cat /n/remote/image.jpg > /n/worktop/img`). Committed atomically on close; then place and scale it with `image id=<id> [x=...] [y=...] [w=...] [h=...]`. If only `w` or `h` is given, aspect ratio is preserved; if both are omitted, the image is scaled to fit the canvas if larger. Rendered in true 24-bit color (`RGB24`).
+  - **Read:** Returns the last uploaded raw image bytes.
 
 ### `ctl` Command Reference
 
@@ -115,6 +118,7 @@ cat /n/remote/image.jpg > /tmp/snap.jpg
 | Line | `line id=<id> x1=<n> y1=<n> x2=<n> y2=<n> [color=#RRGGBB] [width=3] [pulse=0\|1] [norm=0\|1\|1000]` |
 | Rectangle / Box | `rect id=<id> x=<n> y=<n> w=<n> h=<n> [color=#RRGGBB] [fill=#RRGGBB\|none] [width=3] [pulse=0\|1] [norm=0\|1\|1000]` *(also accepts `x1= y1= x2= y2=`)* |
 | Text label | `text id=<id> x=<n> y=<n> str="..." [color=#RRGGBB] [bg=#RRGGBB\|none] [font=/fonts/...] [pulse=0\|1] [norm=0\|1\|1000]` |
+| Image (JPEG/PNG/GIF) | `image id=<id> [x=<n>] [y=<n>] [w=<n>] [h=<n>] [path=<file>\|src=upload] [norm=0\|1\|1000]` |
 | Calibration matrix | `homography h00 h01 h02 h10 h11 h12 h20 h21 h22` or `homography reset` |
 | Corner targets | `calibrate show` or `calibrate clear` |
 

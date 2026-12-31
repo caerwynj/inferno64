@@ -142,6 +142,12 @@ init(srvmod: Spree, g: ref Clique, nil: list of string): string
 	o.setattr("clienttype", "whist", All);
 	o.setattr("start", "gather 4 whist", All);
 
+	o = clique.newobject(available, All, "sessiontype");
+	o.setattr("title", "Agent Lobby", All);
+	o.setattr("name", "agentlobby", All);
+	o.setattr("clienttype", "agentlobby", All);
+	o.setattr("start", "agentlobby", All);
+
 	getarchives();
 
 	clique.start();

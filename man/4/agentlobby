@@ -1,0 +1,198 @@
+.TH AGENTLOBBY 4
+.SH NAME
+agentlobby, subagent, delegate \- Spree multi-agent lobby and task delegation
+.SH SYNOPSIS
+.B mount -A -c {spree/spree -e agentlobby} /n/spree
+.PP
+.B spree/subagent
+[
+.B -S
+] [
+.B -v
+] [
+.B -n
+.I name
+] [
+.B -M
+.I model
+] [
+.B -T
+.I tier
+] [
+.B -c
+.I caps
+] [
+.B -s
+.I spreeaddr
+] [
+.B -m
+.I spreemnt
+] [
+.B -L
+.I llmaddr
+] [
+.B -l
+.I llmmnt
+] [
+.B -P
+.I provider
+] [
+.B -r
+.I regaddr
+]
+.PP
+.B spree/delegate
+[
+.B -lTLWCq
+] [
+.B -n
+.I name
+] [
+.B -M
+.I model
+] [
+.B -t
+.I target
+] [
+.B -c
+.I cap
+] [
+.B -w
+.I secs
+] [
+.B -p
+.I prompt
+]... [
+.I prompt...
+]
+.SH DESCRIPTION
+.I Agentlobby
+is a
+.IR spree (4)
+engine that coordinates a single high-capability
+.B principal
+agent (such as Claw) with one or more lower-cost or local
+.B subordinate
+worker agents and optional
+.B observer
+clients.
+.PP
+When exported over Styx and registered in
+.IR registry (4)
+with
+.B "resource spree engine agentlobby" ,
+agents across the Inferno network discover the lobby automatically and interact
+through clique
+.B 0
+at
+.BR /n/spree/0/ctl .
+.PP
+In addition to the live Spree object tree
+.RB ( agents
+and
+.B tasks
+objects) and real-time action stream on
+.BR /n/spree/0/ctl ,
+.I agentlobby
+exposes read-only snapshot files:
+.TP
+.B /n/spree/0/agents
+Live roster of connected agents, roles, cost tiers, statuses, completed counts, cumulative USD cost, models, and capabilities.
+.TP
+.B /n/spree/0/tasks
+Live summary table of delegated tasks.
+.TP
+.B /n/spree/0/log
+Ring buffer of recent lobby events.
+.TP
+.BI /n/spree/0/task. id
+Full metadata, prompt, and verbatim multi-line result or error for task
+.IR id .
+.SH PROTOCOL
+Because multiple agents may run under the same OS user,
+.IR spree (4)
+supports per-connection member aliases via
+.B "join as"
+.I name
+or
+.B "watch as"
+.IR name .
+.PP
+Join commands (first write to
+.BR ctl ):
+.EX
+join as claw principal google/gemini-4-neon orchestrate
+join as nemotron subordinate NVIDIA-Nemotron-3-Nano-4B-Q4_K_M local general,summarize
+join as nano subordinate openai/gpt-4.1-nano lowcost general,shell,code
+watch as monitor
+.EE
+Only one
+.B principal
+may be connected at a time.
+.PP
+Lobby commands:
+.TP
+.BI delegate " target cap escaped_prompt"
+(Principal only.) Creates a task. If
+.I target
+is
+.BR * ,
+the engine automatically assigns the task to the lowest-cost idle subordinate
+.RB ( free / local
+before
+.BR lowcost )
+matching
+.IR cap ,
+breaking ties by fewest completed tasks. If all matching subordinates are busy,
+the task stays
+.B pending
+and is auto-dispatched as soon as one finishes.
+.TP
+.BI claim " taskid"
+(Subordinate only.) Atomically claims a
+.B pending
+task.
+.TP
+.BI progress " taskid escaped_msg"
+(Assigned subordinate.) Reports progress while executing a task.
+.TP
+.BI complete " taskid cost_usd elapsed_ms escaped_result"
+(Assigned subordinate.) Marks a task complete, updates cost and counters, and
+triggers dispatch of queued pending tasks.
+.TP
+.BI fail " taskid cost_usd elapsed_ms escaped_reason"
+(Assigned subordinate.) Marks a task failed and frees the subordinate.
+.TP
+.BI cancel " taskid"
+(Principal only.) Cancels a pending or in-flight task.
+.TP
+.BI say " message"
+Broadcasts a lobby chat message.
+.PP
+If a subordinate disconnects while holding an unassigned-target
+.RB ( * )
+task, the engine automatically requeues the task and dispatches it to another
+idle subordinate if available.
+.SH FILES
+.B /dis/spree/engines/agentlobby.dis
+.br
+.B /dis/spree/clients/agentlobby.dis
+.br
+.B /dis/spree/subagent.dis
+.br
+.B /dis/spree/delegate.dis
+.SH SOURCE
+.B /appl/spree/engines/agentlobby.b
+.br
+.B /appl/spree/clients/agentlobby.b
+.br
+.B /appl/spree/clients/subagent.b
+.br
+.B /appl/spree/clients/delegate.b
+.SH SEE ALSO
+.IR spree (4),
+.IR spree-agent (1),
+.IR spree-join (1),
+.IR registry (4),
+.IR llmfs (4),
+.IR clawfs (4)

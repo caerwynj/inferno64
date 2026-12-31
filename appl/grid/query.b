@@ -2,8 +2,9 @@ implement Query;
 
 #
 # Copyright © 2003 Vita Nuova Holdings Limited.  All rights reserved.
+# Updated to improve registry navigation: by-resource/by-host grouping,
+# expand all, live service details panel, and quick Mount/Shell/Connect/View/Claw actions.
 #
-
 
 include "sys.m";
 	sys : Sys;
@@ -20,7 +21,7 @@ include "sh.m";
 include "workdir.m";
 include "registries.m";
 	registries: Registries;
-	Service: import registries;
+	Service, Attributes: import registries;
 include "grid/pathreader.m";
 	reader: PathReader;
 include "grid/browser.m";
@@ -33,11 +34,21 @@ include "grid/announce.m";
 	announce: Announce;
 
 srvfilter : list of list of (string, string);
+byhost := 0;
 
 Query : module {
 	init : fn (context : ref Draw->Context, nil : list of string);
 	readpath: fn (dir: File): (array of ref sys->Dir, int);
 };
+
+ensurecs()
+{
+	if (sys->stat("/net/cs").t0 >= 0)
+		return;
+	cs := load Command "/dis/ndb/cs.dis";
+	if (cs != nil)
+		cs->init(nil, "cs" :: nil);
+}
 
 realinit()
 {
@@ -68,6 +79,7 @@ realinit()
 	if (browser == nil)
 		badmod(Browser->PATH);
 	browser->init();
+	ensurecs();
 	srvbrowse = load Srvbrowse Srvbrowse->PATH;
 	if (srvbrowse == nil)
 		badmod(Srvbrowse->PATH);
@@ -83,7 +95,7 @@ realinit()
 
 init(ctxt : ref Draw->Context, nil: list of string)
 {
-	realinit();	
+	realinit();
 	spawn start(ctxt, 1);
 }
 
@@ -95,8 +107,7 @@ start(ctxt: ref Draw->Context, standalone: int)
 
 	if (standalone)
 		sys->create("/tmp/query", sys->OREAD, sys->DMDIR | 8r777);
-	root := "/";
-	(top, titlebar) := tkclient->toplevel(ctxt,"","Query", tkclient->Appl);
+	(top, titlebar) := tkclient->toplevel(ctxt,"","Registry Browser", tkclient->Appl);
 	butchan := chan of string;
 	tk->namechan(top, butchan, "butchan");
 	browsechan := chan of string;
@@ -107,12 +118,12 @@ start(ctxt: ref Draw->Context, standalone: int)
 	br.refresh();
 
 	for (ik := 0; ik < len mainscreen; ik++)
-		tkcmd(top,mainscreen[ik]);
+		tkcmd(top, mainscreen[ik]);
 
 	tkcmd(top, "pack .f -fill both -expand 1; pack propagate . 0");
-	released := 1;
+	showdetails(top, nil);
 	title := "";
-	resize(top, 400,400);
+	resize(top, 560, 520);
 	tkclient->onscreen(top, nil);
 	tkclient->startinput(top, "kbd"::"ptr"::nil);
 	tkpath: string;
@@ -128,11 +139,14 @@ start(ctxt: ref Draw->Context, standalone: int)
 				tkpath = hd tl lst;
 			selected := br.getselected(0);
 			br.defaultaction(lst, nil);
-			if (!File.eq(selected, br.getselected(0)))
-				actionbutton(top, br.selected[0].file.path, br.selected[0].tkpath);		
+			if (!File.eq(selected, br.getselected(0))) {
+				sf := br.selected[0].file;
+				srvc := resolveService(sf);
+				actionbutton(top, sf.path, br.selected[0].tkpath, srvc);
+				showdetails(top, srvc);
+			}
 			tkcmd(top, "update");
 		inp := <-butchan =>
-			# sys->print("inp: %s\n",inp);
 			(nil, lst) := sys->tokenize(inp, " \n\t");
 			if (len lst > 1)
 				tkpath = hd tl lst;
@@ -146,23 +160,86 @@ start(ctxt: ref Draw->Context, standalone: int)
 							for (tmp := tl tl tl lst; tl tmp != nil; tmp = tl tmp)
 								file += " "+hd tmp;
 							qid := hd tmp;
+							if (byhost) {
+								byhost = 0;
+								tkcmd(top, ".f.ftop.bg configure -text {By Host}");
+								br.root = "services/";
+								br.rlabel = "Services";
+								br.opened = File("services/", nil) :: nil;
+								br.refresh();
+							}
 							br.gotoselectfile(File (file, qid));
-							actionbutton(top, br.selected[0].file.path, br.selected[0].tkpath);		
+							sf := br.selected[0].file;
+							srvc := resolveService(sf);
+							actionbutton(top, sf.path, br.selected[0].tkpath, srvc);
+							showdetails(top, srvc);
 						}
 						else if (hd tl lst == "search") {
 							srvbrowse->refreshservices(srvfilter);
-							br.refresh();			
+							br.refresh();
 						}
 					}
 				"refresh" =>
-					# ! check to see if anything is mounted first
 					srvbrowse->refreshservices(srvfilter);
 					br.refresh();
+					actionbutton(top, nil, nil, nil);
+					showdetails(top, nil);
+				"group" =>
+					byhost = !byhost;
+					if (byhost) {
+						tkcmd(top, ".f.ftop.bg configure -text {By Resource}");
+						br.root = "hosts/";
+						br.rlabel = "Hosts";
+						br.opened = File("hosts/", nil) :: nil;
+					} else {
+						tkcmd(top, ".f.ftop.bg configure -text {By Host}");
+						br.root = "services/";
+						br.rlabel = "Services";
+						br.opened = File("services/", nil) :: nil;
+					}
+					br.refresh();
+					actionbutton(top, nil, nil, nil);
+					showdetails(top, nil);
+				"expand" =>
+					expandgroups(br);
+					br.refresh();
 				"mount" =>
-					file := *br.getpath(tkpath);
-					(nsrv, lsrv) := sys->tokenize(file.path, "/");
-					if (nsrv == 3)
-						spawn mountsrv(ctxt, file, getcoords(top));
+					fp := br.getpath(tkpath);
+					if (fp != nil) {
+						srvc := resolveService(*fp);
+						if (srvc != nil)
+							spawn mountsrv(ctxt, *fp, srvc, getcoords(top));
+					}
+				"shell" =>
+					fp := br.getpath(tkpath);
+					if (fp != nil) {
+						srvc := resolveService(*fp);
+						if (srvc != nil)
+							spawn shellsrv(ctxt, srvc);
+					}
+				"connect" =>
+					fp := br.getpath(tkpath);
+					if (fp != nil) {
+						srvc := resolveService(*fp);
+						if (srvc != nil)
+							spawn connectsrv(ctxt, srvc);
+					}
+				"clawui" =>
+					fp := br.getpath(tkpath);
+					if (fp != nil) {
+						srvc := resolveService(*fp);
+						if (srvc != nil)
+							spawn launchclaw(ctxt, srvc);
+					}
+				"viewcam" =>
+					fp := br.getpath(tkpath);
+					if (fp != nil) {
+						srvc := resolveService(*fp);
+						if (srvc != nil)
+							spawn viewcam(ctxt, srvc);
+					}
+				* =>
+					break;
 			}
 			tkcmd(top, "update");
 
@@ -171,12 +248,23 @@ start(ctxt: ref Draw->Context, standalone: int)
 		title = <-titlebar =>
 			if (title == "exit")
 				break main;
-			e := tkclient->wmctl(top, title);
-			if (e == nil && title[0] == '!')
-				(nil, lst) := sys->tokenize(title, " \t\n");
+			tkclient->wmctl(top, title);
 		}
 	}
 	killg(sys->pctl(0,nil));
+}
+
+expandgroups(br: ref Browse)
+{
+	rootf := File(br.root, nil);
+	(dirs, nil) := readpath(rootf);
+	opened: list of File = nil;
+	opened = rootf :: opened;
+	for (i := 0; i < len dirs; i++) {
+		df := File(br.root + dirs[i].name + "/", nil);
+		opened = df :: opened;
+	}
+	br.opened = opened;
 }
 
 resize(top: ref Tk->Toplevel, w, h: int)
@@ -192,30 +280,113 @@ min(a, b: int): int
 	return b;
 }
 
+# Resolve a Browser File to its Registries->Service in either By Resource or By Host mode
+resolveService(file: File): ref Service
+{
+	if (file.path == nil)
+		return nil;
+	(n, nil) := sys->tokenize(file.path, "/");
+	if (n < 3)
+		return nil;
+	if (file.qid != nil) {
+		for (tmpl := srvbrowse->services; tmpl != nil; tmpl = tl tmpl) {
+			srvc := hd tmpl;
+			if (srvbrowse->getqid(srvc) == file.qid)
+				return srvc;
+		}
+	}
+	if (!byhost && n == 3) {
+		lsrv := srvbrowse->servicepath2Service(file.path, file.qid);
+		if (lsrv != nil)
+			return hd lsrv;
+	}
+	return nil;
+}
+
+showdetails(top: ref Tk->Toplevel, srvc: ref Service)
+{
+	tkcmd(top, ".f.info delete 1.0 end");
+	if (srvc == nil) {
+		cnt := len srvbrowse->services;
+		msg := sys->sprint("%d services in registry. Expand a category or click Expand, then select a service.", cnt);
+		tkcmd(top, ".f.info insert end {" + msg + "}");
+		return;
+	}
+	res := srvc.attrs.get("resource");
+	if (res == nil) res = "Other";
+	sysn := srvc.attrs.get("sysname");
+	if (sysn == nil) sysn = "-";
+	proto := srvc.attrs.get("proto");
+	if (proto == nil) proto = "styx";
+	auth := srvc.attrs.get("auth");
+	if (auth == nil) auth = "default";
+
+	txt := sys->sprint("Address:  %s\nResource: %s   Host: %s   Proto: %s   Auth: %s",
+		srvc.addr, res, sysn, proto, auth);
+	if (srvc.attrs != nil) {
+		extras := "";
+		for (al := srvc.attrs.attrs; al != nil; al = tl al) {
+			(k, v) := hd al;
+			if (k == "resource" || k == "sysname" || k == "proto" || k == "auth")
+				continue;
+			if (extras != "")
+				extras += "   ";
+			extras += k + "=" + v;
+		}
+		if (extras != "")
+			txt += "\nAttrs:    " + extras;
+	}
+	tkcmd(top, ".f.info insert end {" + tkquote(txt) + "}");
+}
+
+tkquote(s: string): string
+{
+	out := "";
+	for (i := 0; i < len s; i++) {
+		c := s[i];
+		if (c == '{' || c == '}')
+			c = ' ';
+		out[len out] = c;
+	}
+	return out;
+}
+
 nactionbuttons := 0;
-actionbutton(top: ref Tk->Toplevel, path, tkpath: string)
+actionbutton(top: ref Tk->Toplevel, path, tkpath: string, srvc: ref Service)
 {
 	for (i := 0; i < nactionbuttons; i++) {
 		tkcmd(top, "grid forget .f.ftop.baction"+string i);
 		tkcmd(top, "destroy .f.ftop.baction"+string i);
 	}
-	if (path == nil) {
+	if (path == nil || srvc == nil) {
 		nactionbuttons = 0;
 		return;
 	}
 	(n, nil) := sys->tokenize(path, "/");
 	buttons : list of (string, string) = nil;
-	if (n == 3)
-		buttons = ("Mount", "mount "+tkpath) :: buttons;
+	if (n == 3) {
+		proto := srvc.attrs.get("proto");
+		res := srvc.attrs.get("resource");
+		if (proto == "rstyxd") {
+			buttons = ("Connect", "connect "+tkpath) :: buttons;
+		} else {
+			if (res == "claw")
+				buttons = ("Claw UI", "clawui "+tkpath) :: buttons;
+			else if (res == "camera")
+				buttons = ("View", "viewcam "+tkpath) :: buttons;
+			buttons = ("Shell", "shell "+tkpath) :: buttons;
+			buttons = ("Mount", "mount "+tkpath) :: buttons;
+		}
+	}
 
 	nactionbuttons = len buttons;
 	for (i = 0; i < nactionbuttons; i++) {
 		name := ".f.ftop.baction"+string i+" ";
-		(text,cmd) := hd buttons;
+		(text, cmd) := hd buttons;
 		tkcmd(top, "button "+name+"-text {"+text+"} "+
 				"-font /fonts/charon/bold.normal.font "+
 				"-command {send butchan "+cmd+"}");
-		tkcmd(top, "grid "+name+" -row 0 -column "+string (4+i));
+		tkcmd(top, "grid "+name+" -row 0 -column "+string (5+i));
 		buttons = tl buttons;
 	}
 }
@@ -238,13 +409,17 @@ mainscreen := array[] of {
 	"variable opt command",
 	"button .f.ftop.br -text {Refresh} -command {send butchan refresh} -font /fonts/charon/bold.normal.font",
 	"button .f.ftop.bs -text {Search} -command {send butchan search} -font /fonts/charon/bold.normal.font",
-  	"grid .f.ftop.br .f.ftop.bs -row 0",
-	"grid columnconfigure .f.ftop 3 -minsize 30",
-	"label .f.l -text { } -height 1 -bg red",
-	"grid .f.l -row 1 -column 0 -sticky ew",
+	"button .f.ftop.bg -text {By Host} -command {send butchan group} -font /fonts/charon/bold.normal.font",
+	"button .f.ftop.be -text {Expand} -command {send butchan expand} -font /fonts/charon/bold.normal.font",
+	"grid .f.ftop.br .f.ftop.bs .f.ftop.bg .f.ftop.be -row 0",
+	"grid columnconfigure .f.ftop 4 -minsize 16",
 	"grid .f.ftop -row 0 -column 0 -pady 2 -sticky w",
+	"label .f.l -text { } -height 1 -bg #336699",
+	"grid .f.l -row 1 -column 0 -sticky ew",
 	"grid .fbrowse -in .f -row 2 -column 0 -sticky nsew",
-	
+	"text .f.info -height 56 -bg #f4f6f8 -borderwidth 1 -relief sunken -font /fonts/charon/plain.normal.font -wrap word",
+	"grid .f.info -row 3 -column 0 -sticky ew -padx 2 -pady 2",
+
 	"grid columnconfigure .f 0 -weight 1",
 	"grid rowconfigure .f 2 -weight 1",
 
@@ -253,8 +428,111 @@ mainscreen := array[] of {
 	"focus .Wm_t",
 };
 
+# Host-grouped tree reader for By Host mode
+readhostpath(dir: File): (array of ref sys->Dir, int)
+{
+	res : list of (string, string) = nil;
+	(nil, lst) := sys->tokenize(dir.path, "/");
+	l := len lst;
+	phost, pname: string;
+	pattrib := 0;
+	if (l > 1)
+		phost = hd tl lst;
+	if (l > 2)
+		pname = hd tl tl lst;
+	if (l == 4 && hd tl tl tl lst == "attributes")
+		pattrib = 1;
+	qid := int dir.qid;
+
+	for (tmpl := srvbrowse->services; tmpl != nil; tmpl = tl tmpl) {
+		srvc := hd tmpl;
+		host := cleanseg(srvc.attrs.get("sysname"));
+		if (host == nil || host == "")
+			host = "unknown";
+		(resource, nil) := srvbrowse->getresname(srvc);
+		qual := srvc.attrs.get("service");
+		if (qual == nil) qual = srvc.attrs.get("model");
+		if (qual == nil) qual = srvc.attrs.get("speaker");
+		if (qual == nil) qual = srvc.attrs.get("mic");
+		if (qual == nil) qual = srvc.attrs.get("description");
+		sname := resource;
+		if (qual != nil && qual != "")
+			sname += " (" + cleanseg(qual) + ")";
+		else
+			sname += " (" + cleanseg(srvc.addr) + ")";
+
+		if (l == 1) {
+			if (!isin(res, host))
+				res = (host, nil) :: res;
+		} else if (l == 2) {
+			if (host == phost)
+				res = (sname, srvbrowse->getqid(srvc)) :: res;
+		} else if (l == 3) {
+			if (host == phost && sname == pname && qid == int srvbrowse->getqid(srvc)) {
+				if (srvc.attrs != nil)
+					res = ("attributes", srvbrowse->getqid(srvc)) :: res;
+				res = ("address:\0"+srvc.addr, srvbrowse->getqid(srvc)) :: res;
+				break;
+			}
+		} else if (l == 4) {
+			if (host == phost && sname == pname && pattrib && qid == int srvbrowse->getqid(srvc)) {
+				for (al := srvc.attrs.attrs; al != nil; al = tl al) {
+					(k, v) := hd al;
+					res = (k + ":\0" + v, srvbrowse->getqid(srvc)) :: res;
+				}
+				break;
+			}
+		}
+	}
+
+	resa := array[len res] of ref sys->Dir;
+	i := len resa - 1;
+	for (; res != nil; res = tl res) {
+		d : sys->Dir;
+		sqid : string;
+		(d.name, sqid) = hd res;
+		if (l < 3 || d.name == "attributes")
+			d.mode = 8r777 | sys->DMDIR;
+		else
+			d.mode = 8r777;
+		if (sqid != nil)
+			d.qid.path = big sqid;
+		resa[i--] = ref d;
+	}
+	dups := 0;
+	if (l >= 2)
+		dups = 1;
+	return (resa, dups);
+}
+
+isin(l: list of (string, string), s: string): int
+{
+	for (; l != nil; l = tl l)
+		if ((hd l).t0 == s)
+			return 1;
+	return 0;
+}
+
+cleanseg(s: string): string
+{
+	if (s == nil)
+		return nil;
+	out := "";
+	for (i := 0; i < len s; i++) {
+		c := s[i];
+		if (c == '/')
+			c = '-';
+		else if (c == '{' || c == '}' || c == '\n' || c == '\r')
+			c = ' ';
+		out[len out] = c;
+	}
+	return out;
+}
+
 readpath(dir: File): (array of ref sys->Dir, int)
 {
+	if (byhost)
+		return readhostpath(dir);
 	return srvbrowse->servicepath2Dir(dir.path, int dir.qid);
 }
 
@@ -262,6 +540,75 @@ badmod(path: string)
 {
 	sys->print("Query: failed to load %s: %r\n",path);
 	exit;
+}
+
+# --- Quick Actions ---
+
+shellsrv(ctxt: ref Draw->Context, srvc: ref Service)
+{
+	sys->pctl(Sys->FORKNS | Sys->NEWPGRP, nil);
+	attached := srvc.attach(nil, nil);
+	if (attached == nil) {
+		sys->print("Query: attach %s failed: %r\n", srvc.addr);
+		return;
+	}
+	res := cleanseg(srvc.attrs.get("resource"));
+	if (res == nil || res == "")
+		res = "service";
+	mnt := "/n/" + res;
+	if (sys->stat(mnt).t0 < 0)
+		sys->create(mnt, Sys->OREAD, Sys->DMDIR | 8r755);
+	if (sys->mount(attached.fd, nil, mnt, Sys->MREPL | Sys->MCREATE, nil) < 0) {
+		sys->print("Query: mount %s on %s failed: %r\n", srvc.addr, mnt);
+		return;
+	}
+	sys->chdir(mnt);
+	wmsh := load Command "/dis/wm/sh.dis";
+	if (wmsh != nil)
+		wmsh->init(ctxt, "wm/sh" :: nil);
+}
+
+connectsrv(ctxt: ref Draw->Context, srvc: ref Service)
+{
+	sys->pctl(Sys->FORKNS | Sys->NEWPGRP, nil);
+	auth := srvc.attrs.get("auth");
+	cmd := "rcmd " + srvc.addr;
+	if (auth == "none")
+		cmd = "rcmd -A " + srvc.addr;
+	wmsh := load Command "/dis/wm/sh.dis";
+	if (wmsh != nil)
+		wmsh->init(ctxt, "wm/sh" :: "-c" :: cmd :: nil);
+}
+
+launchclaw(ctxt: ref Draw->Context, srvc: ref Service)
+{
+	sys->pctl(Sys->FORKNS | Sys->NEWPGRP, nil);
+	wmclaw := load Command "/dis/wm/claw.dis";
+	if (wmclaw != nil)
+		wmclaw->init(ctxt, "wm/claw" :: "-a" :: srvc.addr :: nil);
+}
+
+viewcam(ctxt: ref Draw->Context, srvc: ref Service)
+{
+	sys->pctl(Sys->FORKNS | Sys->NEWPGRP, nil);
+	attached := srvc.attach(nil, nil);
+	if (attached == nil) {
+		sys->print("Query: attach camera %s failed: %r\n", srvc.addr);
+		return;
+	}
+	mnt := "/n/camera";
+	if (sys->stat(mnt).t0 < 0)
+		sys->create(mnt, Sys->OREAD, Sys->DMDIR | 8r755);
+	if (sys->mount(attached.fd, nil, mnt, Sys->MREPL, nil) < 0) {
+		sys->print("Query: mount camera %s failed: %r\n", srvc.addr);
+		return;
+	}
+	imgf := srvc.attrs.get("file");
+	if (imgf == nil || imgf == "")
+		imgf = "image.jpg";
+	view := load Command "/dis/wm/view.dis";
+	if (view != nil)
+		view->init(ctxt, "wm/view" :: (mnt + "/" + imgf) :: nil);
 }
 
 mountscr := array[] of {
@@ -273,7 +620,7 @@ mountscr := array[] of {
 	"grid rowconfigure .f 1 -minsize 30",
 };
 
-mountsrv(ctxt: ref Draw->Context, srvfile: File, coords: draw->Rect)
+mountsrv(ctxt: ref Draw->Context, srvfile: File, srvc: ref Service, coords: draw->Rect)
 {
 	(top, nil) := tkclient->toplevel(ctxt, "", nil, tkclient->Plain);
 	ctlchan := chan of string;
@@ -281,7 +628,7 @@ mountsrv(ctxt: ref Draw->Context, srvfile: File, coords: draw->Rect)
 	tk->namechan(top, butchan, "butchan");
 	tkcmds(top, mountscr);
 	tkcmd(top, ". configure "+getcentre(top, coords)+"; pack .f; update");
-	spawn mountit(ctxt, srvfile, ctlchan);
+	spawn mountit(ctxt, srvfile, srvc, ctlchan);
 	pid := int <-ctlchan;
 	tkclient->onscreen(top, "exact");
 	tkclient->startinput(top, "kbd"::"ptr"::nil);
@@ -309,25 +656,18 @@ mountsrv(ctxt: ref Draw->Context, srvfile: File, coords: draw->Rect)
 	}
 }
 
-mountit(ctxt: ref Draw->Context, srvfile: File, ctlchan: chan of string)
+mountit(ctxt: ref Draw->Context, srvfile: File, srvc: ref Service, ctlchan: chan of string)
 {
-	ctlchan <-= string sys->pctl(0,nil);
+	ctlchan <-= string sys->pctl(0, nil);
 
-	n := 0;
-	(nil, lst) := sys->tokenize(srvfile.path, "/");
-	stype := hd tl lst;
-	name := hd tl tl lst;
-	addr := "";
 	ctlchan <-= "Connecting...\n";
-	lsrv := srvbrowse->servicepath2Service(srvfile.path, srvfile.qid);
-	if (len lsrv < 1) {
+	if (srvc == nil) {
 		ctlchan <-= "!could not find service";
 		return;
 	}
-	srvc := hd lsrv;
 
 	ctlchan <-= "Mounting...\n";
-	
+
 	id := 0;
 	dir : string;
 	for (;;) {
@@ -350,7 +690,7 @@ mountit(ctxt: ref Draw->Context, srvfile: File, ctlchan: chan of string)
 		ctlchan <-= sys->sprint("!could not connect: %r");
 		return;
 	}
-	if (sys->mount(attached.fd, nil, dir, sys->MREPL, nil) != -1) {
+	if (sys->mount(attached.fd, nil, dir, sys->MREPL | sys->MCREATE, nil) != -1) {
 		ctlchan <-= "ok";
 		fbrowse := load FBrowse FBrowse->PATH;
 		if (fbrowse == nil)

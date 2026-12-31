@@ -127,11 +127,23 @@ badmod(p: string)
 	raise "fail:bad module";
 }
 
-init(nil: ref Draw->Context, nil: list of string)
+init(nil: ref Draw->Context, argv: list of string)
 {
 	sys = load Sys Sys->PATH;
 	stderr = sys->fildes(2);
 	myself = load Spree "$self";
+
+	engine := "lobby";
+	arg := load Arg Arg->PATH;
+	if (arg != nil && argv != nil) {
+		arg->init(argv);
+		arg->setusage("spree [-e engine]");
+		while ((o := arg->opt()) != 0)
+			case o {
+			'e' => engine = arg->earg();
+			* =>   arg->usage();
+			}
+	}
 
 	styx := load Styx Styx->PATH;
 	if (styx == nil)
@@ -171,7 +183,7 @@ init(nil: ref Draw->Context, nil: list of string)
 	(tchan, srv) = Styxserver.new(sys->fildes(0), Navigator.new(navop), Qroot);
 	nametree->tree.create(Qroot, dir(Qroot, ".", 8r555|Sys->DMDIR, "spree"));
 	nametree->tree.create(Qroot, dir(mkqid(fNAME, 0), "name", 8r444, "spree"));
-	(lobbyid, nil, err) := lobby.new(ref Archive("lobby" :: nil, nil, nil, nil), "spree");
+	(lobbyid, nil, err) := lobby.new(ref Archive(engine :: nil, nil, nil, nil), "spree");
 	if (lobbyid == -1) {
 		sys->fprint(stderr, "spree: couldn't start lobby: %s\n", err);
 		raise "fail:no lobby";
@@ -406,17 +418,13 @@ Openfid.close(ofid: self ref Openfid)
 
 openfile(ofid: ref Openfid): string
 {
-	name := ofid.uname;
 	f := qfiles[ofid.fileid];
 	if (qidkind(f.qid.path) == fGAME) {
 		if (cliques[qidindex(f.qid.path)].hungup)
 			return "hungup";
 		i := 0;
-		for (o := f.ofids; o != nil; o = tl o) {
-			if ((hd o) != ofid && (hd o).uname == name)
-				return "you cannot join a clique twice";
+		for (o := f.ofids; o != nil; o = tl o)
 			i++;
-		}
 		if (i > MAXPLAYERS)
 			return "too many members";
 	}
@@ -432,8 +440,10 @@ command(ofid: ref Openfid, cmd: string): string
 	if (ofid.hungup)
 		return "hung up";
 	if (cmd == nil) {
+		if (ofid.member != nil)
+			memberleaves(ofid.member);
 		ofid.hungup = 1;
-		sys->print("hanging up file %s for user %s, fid %d\n", nametree->tree.getpath(f.qid.path), ofid.uname, ofid.fid);
+		f.needsupdate = 1;
 		return nil;
 	}
 	case qidkind(qid) {
@@ -467,11 +477,38 @@ Clique.notify(src: self ref Clique, dstid: int, cmd: string)
 }
 
 # add a new member to a clique.
-# it should already have been checked that the member's name
-# isn't a duplicate of another in the same clique.
+# supports optional "join as <alias> ..." or "watch as <alias> ..."
+# so multiple agents under the same OS user can join with distinct names.
 newmember(clique: ref Clique, ofid: ref Openfid, cmd: string): string
 {
 	name := ofid.uname;
+	(nt, toks) := sys->tokenize(cmd, " \t\r\n");
+	iswatch := (nt >= 1 && hd toks == "watch");
+	hasalias := (nt >= 3 && (hd toks == "join" || hd toks == "watch") && hd tl toks == "as");
+	if (hasalias)
+		name = hd tl tl toks;
+
+	if (iswatch && !hasalias) {
+		base := name;
+		for (sfx := 2; ; sfx++) {
+			dup := 0;
+			for (o := qfiles[ofid.fileid].ofids; o != nil; o = tl o) {
+				if ((hd o) != ofid && (hd o).member != nil && (hd o).member.name == name) {
+					dup = 1;
+					break;
+				}
+			}
+			if (!dup)
+				break;
+			name = sys->sprint("%s-%d", base, sfx);
+		}
+	} else {
+		for (o := qfiles[ofid.fileid].ofids; o != nil; o = tl o) {
+			if ((hd o) != ofid && (hd o).member != nil && (hd o).member.name == name)
+				return "you cannot join a clique twice";
+		}
+	}
+	ofid.uname = name;
 
 	# check if member was suspended, and give them their old id back
 	# if so, otherwise find first free id.
@@ -684,7 +721,7 @@ Clique.member(clique: self ref Clique, id: int): ref Member
 Clique.membernamed(clique: self ref Clique, name: string): ref Member
 {
 	for (ol := qfiles[clique.fileid].ofids; ol != nil; ol = tl ol)
-		if ((hd ol).uname == name)
+		if ((hd ol).member != nil && (hd ol).member.name == name)
 			return (hd ol).member;
 	for (s := clique.suspended; s != nil; s = tl s)
 		if ((hd s).name == name)
@@ -1236,7 +1273,8 @@ queueupdate(q: ref Queue, p: ref Member, upd: ref Update)
 		s := u.s;
 		for (ol := u.objs; ol != nil; ol = tl ol)
 			s += " " + string p.ext(hd ol);
-		s += " " + u.rest;
+		if (u.rest != nil && u.rest != "")
+			s += " " + u.rest;
 		q.put(ref Update.Action(s, nil, nil));
 	* =>
 		q.put(upd);

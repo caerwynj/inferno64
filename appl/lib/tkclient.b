@@ -66,13 +66,6 @@ toplevel(ctxt: ref Draw->Context, topconfig: string, title: string, buts: int): 
 	readscreenrect(top);
 	c := titlebar->new(top, buts);
 	titlebar->settitle(top, title);
-	# Auto-pick-up of the !App folder icon set by the filer's launch_app.
-	e := load Env Env->PATH;
-	if(e != nil) {
-		ip := e->getenv("wmicon");
-		if(ip != nil && ip != "")
-			seticon(top, ip);
-	}
 	return (top, c);
 }
 
@@ -144,7 +137,12 @@ wmctl(top: ref Tk->Toplevel, req: string): string
 		if(r.t0 == r.t1) {
 			title := cmd(top, ".Wm_t.title cget -text");
 			ip := geticon(top);
-			if(ip != "")
+			if(ip == "") {
+				e := load Env Env->PATH;
+				if(e != nil)
+					ip = e->getenv("wmicon");
+			}
+			if(ip != nil && ip != "")
 				req = sys->sprint("task %q %q", title, ip);
 			else
 				req = sys->sprint("task %q", title);
@@ -240,12 +238,13 @@ seticon(top: ref Tk->Toplevel, iconpath: string): string
 	for(l := iconmap; l != nil; l = tl l) {
 		(t, p) := hd l;
 		if(t == top) {
-			nm = (top, iconpath) :: nm;
+			if(iconpath != nil && iconpath != "")
+				nm = (top, iconpath) :: nm;
 			found = 1;
 		} else
 			nm = (t, p) :: nm;
 	}
-	if(!found)
+	if(!found && iconpath != nil && iconpath != "")
 		nm = (top, iconpath) :: nm;
 	iconmap = nm;
 	return nil;

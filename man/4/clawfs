@@ -193,8 +193,18 @@ then returns the assistant's final reply (or a Styx error on failure).
 Jobs are persisted in the SQLite
 .B jobs
 table and reloaded automatically across daemon restarts.
-A 1-second ticker checks enabled jobs and enqueues due prompts onto
-the shared worker queue.
+A 1-second ticker checks enabled jobs.
+Jobs run in one of two modes:
+.B llm
+(default; submits
+.B prompt
+to the shared LLM worker queue) or
+.B shell
+(executes
+.B prompt
+directly via Inferno
+.IR sh (1)
+with zero LLM API calls, zero context growth, and without blocking interactive turns).
 .TP
 .B jobs/clone
 Open and read to allocate a new job slot
@@ -206,6 +216,8 @@ and return its decimal id
 Read to inspect
 .BR id ,
 .BR name ,
+.BR mode ,
+.BR timeout ,
 .BR interval ,
 .BR oneshot ,
 .BR enabled ,
@@ -218,6 +230,23 @@ Write one or more newline-separated commands:
 .TP
 .BI "name " s
 Set a human-readable job name.
+.TP
+.BI "mode " "shell|llm"
+Select shell-only execution (zero LLM calls; aliases
+.B "mode sh"
+or
+.BR shell )
+or LLM-driven execution
+.RB ( "mode llm" ).
+.TP
+.BI "cmd " command
+Shorthand that switches the job to
+.B "mode shell"
+and sets its command text to
+.IR command .
+.TP
+.BI "timeout " secs
+Set shell-job command timeout in seconds (default 30; 0 disables timeout).
 .TP
 .BI "every " secs
 Schedule recurring execution every
@@ -248,10 +277,16 @@ Delete the job from memory and SQLite.
 .RE
 .TP
 .BI jobs/ j /prompt
-Read/write the prompt text submitted to Claw when the job fires.
+Read/write the LLM prompt
+.RB ( "mode llm" )
+or Inferno
+.IR sh (1)
+command
+.RB ( "mode shell" )
+executed when the job fires.
 .TP
 .BI jobs/ j /output
-Read-only reply produced by the most recent run.
+Read-only reply or shell output produced by the most recent run.
 .TP
 .BI jobs/ j /status
 Read-only job state
@@ -280,7 +315,17 @@ echo 'List services in /mnt/registry/index.' > /n/claw/req/$id/prompt
 cat /n/claw/req/$id/reply
 .EE
 .PP
-Schedule a recurring background job every 5 minutes:
+Schedule a zero-LLM shell-only monitoring job every 30 seconds:
+.IP
+.EX
+j=`{cat /n/claw/jobs/clone}
+echo 'name regwatch' > /n/claw/jobs/$j/ctl
+echo 'cmd regwatch' > /n/claw/jobs/$j/ctl
+echo 'every 30' > /n/claw/jobs/$j/ctl
+echo 'enable' > /n/claw/jobs/$j/ctl
+.EE
+.PP
+Schedule a recurring LLM-driven background job every 5 minutes:
 .IP
 .EX
 j=`{cat /n/claw/jobs/clone}

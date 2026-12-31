@@ -2,6 +2,7 @@
 
 ENGINES=\
 	engines/afghan.dis \
+	engines/agentlobby.dis \
 	engines/bounce.dis \
 	engines/canfield.dis \
 	engines/freecell.dis \
@@ -14,10 +15,13 @@ ENGINES=\
 	engines/whist.dis \
 
 CLIENTS=\
+	clients/agentlobby.dis \
 	clients/cards.dis \
+	clients/delegate.dis \
 	clients/gather.dis \
 	clients/lobby.dis \
 	clients/othello.dis \
+	clients/subagent.dis \
 
 LIB=\
 	lib/allow.dis \

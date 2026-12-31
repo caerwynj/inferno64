@@ -2,6 +2,7 @@
 9export import
 9srvfs 9srvfs
 acme acme
+agentlobby agentlobby
 archfs archfs
 cpu grid-cpu
 dbfs dbfs

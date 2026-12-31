@@ -191,7 +191,7 @@ servicepath2Dir(path: string, qid: int): (array of ref sys->Dir, int)
 					else {
 						if (srvc.attrs != nil)
 							res = ("attributes", string getqid(srvc)) :: res;
-						res = ("address:\0"+srvc.addr+"}", string getqid(srvc)) :: res;
+						res = ("address:\0"+srvc.addr, string getqid(srvc)) :: res;
 					}
 					break;
 				}
@@ -238,15 +238,51 @@ isin(l: list of (string, string), s: string): int
 	return 0;
 }
 
+cleanseg(s: string): string
+{
+	if (s == nil)
+		return nil;
+	out := "";
+	for (i := 0; i < len s; i++) {
+		c := s[i];
+		if (c == '/')
+			c = '-';
+		else if (c == '{' || c == '}' || c == '\n' || c == '\r')
+			c = ' ';
+		out[len out] = c;
+	}
+	return out;
+}
+
 getresname(srvc: ref Service): (string, string)
 {
-	resource := srvc.attrs.get("resource");
-	if (resource == nil)
+	resource := cleanseg(srvc.attrs.get("resource"));
+	if (resource == nil || resource == "")
 		resource = "Other";
 	name := srvc.attrs.get("name");
-	if (name == nil)
-		name = "?????";
-	return (resource,name);
+	if (name == nil || name == "") {
+		sysn := srvc.attrs.get("sysname");
+		qual := srvc.attrs.get("service");
+		if (qual == nil)
+			qual = srvc.attrs.get("model");
+		if (qual == nil)
+			qual = srvc.attrs.get("speaker");
+		if (qual == nil)
+			qual = srvc.attrs.get("mic");
+		if (qual == nil)
+			qual = srvc.attrs.get("description");
+		if (sysn != nil && qual != nil)
+			name = sysn + " (" + qual + ")";
+		else if (sysn != nil)
+			name = sysn + " (" + srvc.addr + ")";
+		else if (qual != nil)
+			name = qual;
+		else if (srvc.addr != nil && srvc.addr != "")
+			name = srvc.addr;
+		else
+			name = "unnamed";
+	}
+	return (resource, cleanseg(name));
 }
 
 badmod(path: string)

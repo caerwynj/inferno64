@@ -63,6 +63,7 @@ dd dd
 deb deb
 declare sh-alphabet
 define sh-alphabet
+delegate spree-agent
 dial listen
 diff diff
 disdep disdep
@@ -266,6 +267,7 @@ splitl sh-string
 splitr sh-string
 splitstrl sh-string
 splitstrr sh-string
+spree-agent spree-agent
 spree-join spree-join
 stack stack
 stackv stack
@@ -275,6 +277,7 @@ stopwatch wm-misc
 stream stream
 strings strings
 styxlisten listen
+subagent spree-agent
 sum sum
 sweeper wm-misc
 tail tail

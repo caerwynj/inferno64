@@ -28,3 +28,7 @@ infernosite=
 	GAMES=master
 	registry=master
 	gridsched=master
+
+ip=192.168.0.201 sys=master
+	sys=raspberrypi
+
