@@ -1,0 +1,13 @@
+#!/dis/sh.dis
+load std
+or {ftest -e /mnt/registry/index} {mount -A tcp!192.168.0.201!6675 /mnt/registry}
+or {ftest -e /n/spree/0/ctl} {
+	mkdir -p /n/spree
+	r=`{ndb/regquery resource spree}
+	if {~ $#r 0} {
+		mount -A tcp!192.168.0.201!6674 /n/spree
+	} {
+		mount -A ${hd $r} /n/spree
+	}
+}
+spree/join -d /n/spree -j watch 0

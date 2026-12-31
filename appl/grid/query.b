@@ -238,6 +238,27 @@ start(ctxt: ref Draw->Context, standalone: int)
 						if (srvc != nil)
 							spawn viewcam(ctxt, srvc);
 					}
+				"watchlobby" =>
+					fp := br.getpath(tkpath);
+					if (fp != nil) {
+						srvc := resolveService(*fp);
+						if (srvc != nil)
+							spawn watchlobby(ctxt, srvc);
+					}
+				"browsefs" =>
+					fp := br.getpath(tkpath);
+					if (fp != nil) {
+						srvc := resolveService(*fp);
+						if (srvc != nil)
+							spawn browsefs(ctxt, srvc);
+					}
+				"testtts" =>
+					fp := br.getpath(tkpath);
+					if (fp != nil) {
+						srvc := resolveService(*fp);
+						if (srvc != nil)
+							spawn testtts(srvc);
+					}
 				* =>
 					break;
 			}
@@ -374,6 +395,12 @@ actionbutton(top: ref Tk->Toplevel, path, tkpath: string, srvc: ref Service)
 				buttons = ("Claw UI", "clawui "+tkpath) :: buttons;
 			else if (res == "camera")
 				buttons = ("View", "viewcam "+tkpath) :: buttons;
+			else if (res == "spree")
+				buttons = ("Watch Lobby", "watchlobby "+tkpath) :: buttons;
+			else if (res == "tts")
+				buttons = ("Test TTS", "testtts "+tkpath) :: buttons;
+			else if (res == "fs")
+				buttons = ("Filer", "browsefs "+tkpath) :: buttons;
 			buttons = ("Shell", "shell "+tkpath) :: buttons;
 			buttons = ("Mount", "mount "+tkpath) :: buttons;
 		}
@@ -609,6 +636,96 @@ viewcam(ctxt: ref Draw->Context, srvc: ref Service)
 	view := load Command "/dis/wm/view.dis";
 	if (view != nil)
 		view->init(ctxt, "wm/view" :: (mnt + "/" + imgf) :: nil);
+}
+
+watchlobby(ctxt: ref Draw->Context, srvc: ref Service)
+{
+	sys->pctl(Sys->FORKNS | Sys->NEWPGRP, nil);
+	attached := srvc.attach(nil, nil);
+	if (attached == nil) {
+		sys->print("Query: attach spree %s failed: %r\n", srvc.addr);
+		return;
+	}
+	mnt := "/n/spree";
+	if (sys->stat(mnt).t0 < 0)
+		sys->create(mnt, Sys->OREAD, Sys->DMDIR | 8r755);
+	if (sys->mount(attached.fd, nil, mnt, Sys->MREPL | Sys->MCREATE, nil) < 0) {
+		sys->print("Query: mount spree %s failed: %r\n", srvc.addr);
+		return;
+	}
+	join := load Command "/dis/spree/join.dis";
+	if (join != nil)
+		join->init(ctxt, "spree/join" :: "-d" :: mnt :: "-j" :: "watch" :: "0" :: nil);
+}
+
+browsefs(ctxt: ref Draw->Context, srvc: ref Service)
+{
+	sys->pctl(Sys->FORKNS | Sys->NEWPGRP, nil);
+	attached := srvc.attach(nil, nil);
+	if (attached == nil) {
+		sys->print("Query: attach %s failed: %r\n", srvc.addr);
+		return;
+	}
+	res := cleanseg(srvc.attrs.get("resource"));
+	if (res == nil || res == "")
+		res = "fs";
+	mnt := "/n/" + res;
+	if (sys->stat(mnt).t0 < 0)
+		sys->create(mnt, Sys->OREAD, Sys->DMDIR | 8r755);
+	if (sys->mount(attached.fd, nil, mnt, Sys->MREPL | Sys->MCREATE, nil) < 0) {
+		sys->print("Query: mount %s on %s failed: %r\n", srvc.addr, mnt);
+		return;
+	}
+	wmdir := load Command "/dis/wm/dir.dis";
+	if (wmdir != nil)
+		wmdir->init(ctxt, "wm/dir" :: mnt :: nil);
+}
+
+testtts(srvc: ref Service)
+{
+	sys->pctl(Sys->FORKNS | Sys->NEWPGRP, nil);
+	attached := srvc.attach(nil, nil);
+	if (attached == nil)
+		return;
+	if (sys->stat("/n/tts").t0 < 0)
+		sys->create("/n/tts", Sys->OREAD, Sys->DMDIR | 8r755);
+	if (sys->mount(attached.fd, nil, "/n/tts", Sys->MREPL | Sys->MCREATE, nil) < 0)
+		return;
+
+	# Find a speaker-capable audio service in registry
+	audsrv: ref Service = nil;
+	for (l := srvbrowse->services; l != nil; l = tl l) {
+		s := hd l;
+		if (s.attrs.get("resource") == "audio" && s.attrs.get("speaker") != nil) {
+			audsrv = s;
+			break;
+		}
+	}
+	if (audsrv == nil) {
+		sys->print("Query: no speaker-capable audio service found in registry\n");
+		return;
+	}
+	aatt := audsrv.attach(nil, nil);
+	if (aatt == nil)
+		return;
+	if (sys->stat("/n/audio").t0 < 0)
+		sys->create("/n/audio", Sys->OREAD, Sys->DMDIR | 8r755);
+	if (sys->mount(aatt.fd, nil, "/n/audio", Sys->MREPL | Sys->MCREATE, nil) < 0)
+		return;
+
+	tfd := sys->open("/n/tts/say", Sys->ORDWR);
+	afd := sys->open("/n/audio/audio", Sys->OWRITE);
+	if (tfd == nil || afd == nil)
+		return;
+	msg := array of byte "Inferno registry audio check";
+	sys->write(tfd, msg, len msg);
+	buf := array[8192] of byte;
+	for (;;) {
+		n := sys->read(tfd, buf, len buf);
+		if (n <= 0)
+			break;
+		sys->write(afd, buf, n);
+	}
 }
 
 mountscr := array[] of {
