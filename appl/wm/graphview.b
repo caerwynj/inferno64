@@ -357,7 +357,7 @@ redraw()
 		lbl := nd.label;
 		if(len lbl > 18)
 			lbl = lbl[:17] + "..";
-		cmd(top, sprint(".c create text %d %d -text %s -anchor n -fill #111111 -font /fonts/pelm/unicode.7.font",
+		cmd(top, sprint(".c create text %d %d -text %s -anchor n -fill #111111 -font /fonts/lucidasans/unicode.7.font",
 			x, y + rad + 2, tkquote(lbl)));
 	}
 	info := sprint("Source: %s  |  Nodes: %d  Edges: %d", cur_source, len nodes, len edges);
@@ -448,7 +448,7 @@ init(ctxt: ref Draw->Context, args: list of string)
 		"pack .status -fill x",
 		"bind .bar.f <Key-\n> {send ev reload}",
 		"bind .c <ButtonPress-1> {send ev down %x %y}",
-		"bind .c <Button1-Motion> {send ev drag %x %y}",
+		"bind .c <Motion-Button-1> {send ev drag %x %y}",
 		"bind .c <ButtonRelease-1> {send ev up}",
 	};
 	for(i := 0; i < len cfg; i++)

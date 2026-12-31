@@ -118,7 +118,9 @@ draw_board()
 				c := qsol[r];
 				cx := ox + c * SQ + SQ / 2;
 				cy := oy + r * SQ + SQ / 2;
-				cmd(top, sprint(".c create text %d %d -text {♛} -fill #1a1a2e -font /fonts/lucidasans/unicode.9x24.font", cx, cy));
+				cmd(top, sprint(".c create oval %d %d %d %d -fill #1d3557 -outline #f1faee -width 2",
+					cx - 14, cy - 14, cx + 14, cy + 14));
+				cmd(top, sprint(".c create text %d %d -text {Q} -fill #f1faee -font /fonts/lucidasans/boldlatin1.13.font", cx, cy));
 			}
 			cmd(top, ".status configure -text {8-Queens Exact Cover Solution (XCC)}");
 		} else {
@@ -137,8 +139,8 @@ draw_board()
 				cmd(top, sprint(".c create line %d %d %d %d -fill #c1121f -width 2",
 					px[s], py[s], px[s+1], py[s+1]));
 			for(s = 1; s <= kstep; s++)
-				cmd(top, sprint(".c create text %d %d -text {%d} -fill #111111", px[s], py[s], s));
-			cmd(top, sprint(".status configure -text {Knight's Tour 8x8 — Step %d / 64}", kstep));
+				cmd(top, sprint(".c create text %d %d -text {%d} -fill #111111 -font /fonts/lucidasans/boldlatin1.8.font", px[s], py[s], s));
+			cmd(top, sprint(".status configure -text {Knight's Tour 8x8 - Step %d / 64}", kstep));
 		}
 	} else {
 		# 9x9 Sudoku grid
@@ -153,7 +155,7 @@ draw_board()
 				y0 := oy + r * ssq;
 				cmd(top, sprint(".c create rectangle %d %d %d %d -fill %s -outline #8899aa",
 					x0, y0, x0 + ssq, y0 + ssq, col));
-				cmd(top, sprint(".c create text %d %d -text {%d} -fill #1d3557",
+				cmd(top, sprint(".c create text %d %d -text {%d} -fill #1d3557 -font /fonts/lucidasans/boldlatin1.10.font",
 					x0 + ssq/2, y0 + ssq/2, sgrid[r*9 + c]));
 			}
 		}
