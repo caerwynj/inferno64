@@ -49,8 +49,17 @@ main(argv: list of string)
 	last: list of string;
 	exp: array of ref Exp;
 	sym: ref Sym;
+	defprog: string;
+	defargs: list of string;
 
 	in := bufio->fopen(sys->fildes(0), Bufio->OREAD);
+	if(argv != nil) {
+		argv = tl argv;
+		if(argv != nil) {
+			defprog = hd argv;
+			defargs = tl argv;
+		}
+	}
 	print("> ");
 	while ((line = in.gets('\n')) != nil) {
 		(n, l) := sys->tokenize(line, " \n\r\t");
@@ -58,11 +67,27 @@ main(argv: list of string)
 			l = last;
 		case hd l {
 		"quit" or "q" =>
+			if(prog != nil)
+				prog.kill();
 			exit;
 		"run" =>
-			(prog, s) = debug->startprog(hd tl l, ".", nil, tl l);
-			if(prog == nil)
-				print("error %s\n", s);
+			if (len l > 1) {
+				(prog, s) = debug->startprog(hd tl l, ".", nil, tl l);
+				if(prog == nil)
+					print("error %s\n", s);
+			} else if (defprog != nil) {
+				(prog, s) = debug->startprog(defprog, ".", nil, defargs);
+				if(prog == nil)
+					print("error %s\n", s);
+			} else {
+				print("error no program\n");
+			}
+			if(prog != nil) {
+				s = prog.step(Debug->StepStmt);
+				if(s != nil)
+					print("%s\n", s);
+				stackinit(prog);
+			}
 		"cont" or "c" =>
 			s = prog.cont();
 			if(s != nil)
@@ -101,27 +126,7 @@ main(argv: list of string)
                		(pgrp, user, state, mod) := prog.status();
 			print("%d %s %s %s\n", pgrp, user, state, mod);
 		"stack" or "bt" =>
-			(exp, s) = prog.stack();
-			if(s != nil) {
-				print("%s\n", s);
-				continue;
-			}
-			for(i:=0; i < len exp; i++) {
-				exp[i].m.stdsym();
-				exp[i].findsym();
-				print("%s %s\n", exp[i].name, exp[i].srcstr());
-			}
-			disfile = exp[0].m.dis();
-			sblfile = exp[0].m.sbl();
-			if (sblfile != nil) {
-				srcfile = str->replace(sblfile, ".sbl", ".b", -1);
-				(sym, s) = debug->sym(sblfile);
-				if(s != nil)
-					print("err %s\n", s);
-			}
-			print("sbl %s \n", sblfile);
-			print("dis %s \n", disfile);
-			print("src %s \n", srcfile);
+			stackinit(prog);
 		"sym" =>
 			(sym, s) = debug->sym(hd tl l);
 			if(s != nil){
@@ -185,10 +190,14 @@ main(argv: list of string)
 		"expand" =>
 			if(len l > 1)
 				expand(hd tl l);
+		"print" or "p" =>
+			if(len l > 1)
+				pr(hd tl l);
 		"!" =>
 			sh->system(nil, line[1:]);
 		"help" =>
-			print("run file.dis args	; program to debug with args\n");
+			print("run [file.dis args]	; program to debug with args\n");
+			print("			; uses command line default if omitted\n");
 			print("brk lineno		; set breakpoint in current file\n");
 			print("src file.b		; source file for listing\n");
 			print("next			; step over next statement\n");
@@ -202,6 +211,7 @@ main(argv: list of string)
 			print("stack			; print stack\n");
 			print("list begin,end		; list lines from source file\n");
 			print("expand symbol		; expand and display value of symbol\n");
+			print("print symbol		; print value of symbol\n");
 			print("quit 			; quit\n");
 		* =>
 			print("unknown %s\n", hd l);
@@ -224,7 +234,8 @@ stack(prog: ref Prog)
 	(file, rest) := str->splitl(src, ":");
 	(lnum, pos) := str->splitl(rest[1:], ".");
 	currline = int(lnum);
-	sh->system(nil, sprint("sed -n '%sp' %s", lnum, file));
+	if(srcfile != nil)
+		sh->system(nil, sprint("sed -n '%sp' %s", lnum, srcfile));
 	expand("tos");
 }
 
@@ -246,4 +257,116 @@ expand(symbol: string)
 		* => print("%s %s\n", exp[i].name, exp[i].val().t0);
 		}
 	}
-}	
+}
+
+pr(symbol: string)
+{
+	exp: ref Exp;
+	exps: array of ref Exp;
+	s: string;
+
+	if(symbol == nil)
+		return;
+
+	if(localvars == nil && argvars == nil && modulevars == nil && tos != nil)
+		expand("tos");
+
+	(n, parts) := sys->tokenize(symbol, ".");
+	if(n == 0 || parts == nil)
+		return;
+
+	top := hd parts;
+	rest := tl parts;
+
+	case top {
+	"locals" => exp = localvars;
+	"args" => exp = argvars;
+	"module" => exp = modulevars;
+	* =>
+		if(localvars != nil) {
+			exps = localvars.expand();
+			for(i:=0; i < len exps; i++) {
+				if(exps[i].name == top) {
+					exp = exps[i];
+					break;
+				}
+			}
+		}
+		if(exp == nil && argvars != nil) {
+			exps = argvars.expand();
+			for(i:=0; i < len exps; i++) {
+				if(exps[i].name == top) {
+					exp = exps[i];
+					break;
+				}
+			}
+		}
+		if(exp == nil && modulevars != nil) {
+			exps = modulevars.expand();
+			for(i:=0; i < len exps; i++) {
+				if(exps[i].name == top) {
+					exp = exps[i];
+					break;
+				}
+			}
+		}
+	}
+
+	if(exp == nil) {
+		print("err unknown %s\n", symbol);
+		return;
+	}
+
+	for(p := rest; p != nil; p = tl p) {
+		exps = exp.expand();
+		exp = nil;
+		for(i:=0; i < len exps; i++) {
+			if(exps[i].name == hd p) {
+				exp = exps[i];
+				break;
+			}
+		}
+		if(exp == nil) {
+			print("err unknown %s\n", symbol);
+			return;
+		}
+	}
+
+	canexpand: int;
+	(s, canexpand) = exp.val();
+	print("%s\n", s);
+	if(canexpand) {
+		exps = exp.expand();
+		for(i:=0; i < len exps; i++)
+			print("%s %s\n", exps[i].name, exps[i].val().t0);
+	}
+}
+
+stackinit(prog: ref Prog)
+{
+	s: string;
+	sym: ref Sym;
+	exp: array of ref Exp;
+
+	(exp, s) = prog.stack();
+	if(s != nil) {
+		print("%s\n", s);
+		return;
+	}
+	for(i:=0; i < len exp; i++) {
+		exp[i].m.stdsym();
+		exp[i].findsym();
+		print("%s %s\n", exp[i].name, exp[i].srcstr());
+	}
+	disfile = exp[0].m.dis();
+	sblfile = exp[0].m.sbl();
+	if(sblfile != nil) {
+		srcfile = str->replace(sblfile, ".sbl", ".b", -1);
+		(sym, s) = debug->sym(sblfile);
+		if(s != nil)
+			print("err %s\n", s);
+	}
+	print("sbl %s \n", sblfile);
+	print("dis %s \n", disfile);
+	print("src %s \n", srcfile);
+}

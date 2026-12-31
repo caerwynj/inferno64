@@ -1,0 +1,114 @@
+.TH NOVT 1
+.SH NAME
+novt \- terminal emulator
+.SH SYNOPSIS
+.B novt
+[
+.B -de
+]
+.I command ...
+.SH DESCRIPTION
+.I Novt
+is a terminal emulator mostly conforming to ecma-48, including color support.
+It uses the shell to start
+.IR command .
+Keystrokes are written to the command and displayed along with characters read from the command.
+Escape characters are interpreted.
+Only the minimum number of escape codes are implemented (limited implementations are recommended by ecma-48).
+.PP
+Text is ``rendered'' in a Tk text widget.
+The last lines are the current terminal contents, earlier lines can be scrolled to with the mouse (not with page up and page down!).
+.PP
+Bells are shown in the title bar.
+Errors are also shown in the title bar, but the title bar background is colored red as well.
+.SS Options
+.TP
+.B -e
+Echo the characters typed.
+Disabled by default.
+.TP
+.B -d
+Enable debug printing, more options prints more information.
+.SS Menu
+Pressing button 2 opens a menu with the following commands:
+.TP
+.B snarf
+Write selected text to the snarf buffer.
+Trailing spaces on lines are removed.
+.TP
+.B paste
+Write the snarf buffer to the command.
+.TP
+.B clear
+Clear all text in the screen.
+.TP
+.B dim
+Write current terminal dimensions to
+.BR /dev/termctl .
+.TP
+.B break
+Send break.
+.TP
+.B escs/noescs
+Toggle whether escape codes are interpreted or shown verbatim.
+.TP
+.B echo/noecho
+Toggle echoing written characters.
+Option
+.B -e
+enables echo at startup.
+.TP
+.B debug
+Increase debugging.
+Option
+.B -d
+increases debugging at startup.
+.TP
+.B nodebug
+Turns debugging off.
+.TP
+.B redial
+Restart
+.IR command .
+.SS Termctl
+Novt serves the file
+.BR /dev/termctl .
+Programs such as
+.IR ssh (1)
+can read updates from it.
+The following messages are generated:
+.TP
+.BI dimensions " width height"
+Sent after a resize and after selecting the ``dim'' menu item.
+The terminal size is now
+.I width
+columns
+and
+.I height
+rows.
+.TP
+.B break
+Sent after selecting the ``break'' menu item.
+.SH EXAMPLE
+To start a terminal with an ssh session to a server:
+.EX
+	novt ssh -t localhost
+.EE
+.SH FILES
+.B /dev/termctl
+.SH SOURCE
+.B /appl/wm/novt.b
+.SH SEE ALSO
+.IR ssh (1)
+.br
+``Standard ECMA-48, Control Functions for Coded Character Sets''.
+.SH BUGS
+Terminals.
+.PP
+The `ICH' command, ``insert character'' does not move the cursor to the start of the line as ecma-48 dictates.
+Programs do not expect this.
+.PP
+Lots of escape codes are not supported, they will be added as needed.
+.PP
+.I Novt
+is slow.

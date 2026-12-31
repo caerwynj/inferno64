@@ -17,9 +17,9 @@ data isfile     $0
 plumb alwaysstart auplay
 plumb start /dis/auplay.dis $file
 
-# URLs go to wm/charon
+# URLs go to wm/charon (including gemini:// smol web)
 kind is text
-data matches '(https?|ftp|file|gopher|mailto|news|nntp|telnet|wais|prospero)://[a-zA-Z0-9_@]+([.:][a-zA-Z0-9_@]+)*/?[a-zA-Z0-9_?#~&/\-]+([:.][a-zA-Z0-9_?#~&/\-]+)*'
+data matches '(https?|gemini|ftp|file|gopher|mailto|news|nntp|telnet|wais|prospero)://[a-zA-Z0-9_@]+([.:][a-zA-Z0-9_@]+)*/?[a-zA-Z0-9_?#~&/\-]+([:.][a-zA-Z0-9_?#~&/\-]+)*'
 plumb to web
 plumb start /dis/charon.dis $0
 
@@ -54,9 +54,16 @@ data isfile $1/!Boot
 plumb alwaysstart wmapp
 plumb start /lib/wmapp $1
 
-# markdown files, possibly tagged by line number, go to wm/brutus
+# SQLite3 database files go to wm/sqlite
 kind is text
-data matches '([a-zA-Z0-9_]+\.md)(:[0-9]+)?'
+data matches '([!.a-zA-Z0-9_/\- ]+\.(db|sqlite|sqlite3))'
+data isfile     $1
+plumb alwaysstart sqlite
+plumb start /dis/wm/sqlite.dis $file
+
+# markdown files (including paths with spaces/slashes/hyphens), possibly tagged by line number, go to wm/brutus
+kind is text
+data matches '([!.a-zA-Z0-9_/\- ()]+\.md)(:[0-9]+)?'
 data isfile     $1
 plumb alwaysstart markdown
 plumb start /dis/wm/brutus.dis $file

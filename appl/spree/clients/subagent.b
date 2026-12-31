@@ -73,6 +73,7 @@ llm_mnt:     string = "/n/llm";
 llm_prov:    string = "";
 reg_addr:    string = "tcp!192.168.0.201!6675";
 allow_shell: int = 0;
+no_think:    int = 0;
 max_tokens:  int = 0;
 verbose:     int = 0;
 
@@ -103,7 +104,7 @@ init(ctxt: ref Draw->Context, args: list of string)
 
 	caps_set := 0;
 	arg->init(args);
-	arg->setusage("spree/subagent [-n name] [-M model] [-T tier] [-c caps] [-x max_tokens] [-s spreeaddr] [-m spreemnt] [-L llmaddr] [-l llmmnt] [-P provider] [-r regaddr] [-S] [-v]");
+	arg->setusage("spree/subagent [-n name] [-M model] [-T tier] [-c caps] [-x max_tokens] [-s spreeaddr] [-m spreemnt] [-L llmaddr] [-l llmmnt] [-P provider] [-r regaddr] [-S] [-N] [-v]");
 	while ((o := arg->opt()) != 0)
 		case o {
 		'n' => agent_name = arg->earg();
@@ -118,6 +119,7 @@ init(ctxt: ref Draw->Context, args: list of string)
 		'P' => llm_prov = arg->earg();
 		'r' => reg_addr = arg->earg();
 		'S' => allow_shell = 1;
+		'N' => no_think = 1;
 		'v' => verbose = 1;
 		* =>   arg->usage();
 		}
@@ -430,6 +432,8 @@ exec_task(ctxt: ref Draw->Context, tid: int, prompt: string,
 	}
 	if (model_arg != "")
 		write_file(base + "/ctl", "model " + model_arg);
+	if (no_think)
+		write_file(base + "/ctl", "thinking off");
 	if (max_tokens > 0)
 		write_file(base + "/ctl", sprint("max_tokens %d", max_tokens));
 

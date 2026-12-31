@@ -13,7 +13,7 @@ subagent, delegate \- Spree multi-agent lobby subordinate worker and principal d
 .PP
 .B spree/subagent
 [
-.B -Sv
+.B -SNv
 ] [
 .B -n
 .I name
@@ -178,6 +178,14 @@ to
 .IR llmfs (4)
 .B ctl
 before each task (useful for local reasoning models).
+.TP
+.B -N
+Disable thinking/reasoning traces by writing
+.B "thinking off"
+to
+.IR llmfs (4)
+.B ctl
+before each task (dramatically speeds up local reasoning models such as Qwen3.5 and Nemotron-3).
 .TP
 .B -S
 Enable bounded Inferno

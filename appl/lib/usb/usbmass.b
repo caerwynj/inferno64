@@ -36,14 +36,15 @@ reader(pidc: chan of int, fileio: ref Sys->FileIO)
 	for(;;) alt{
 	(offset, count, nil, rc) := <-fileio.read =>
 		if (rc != nil) {
-			if (int (offset%big blocksize) || count%blocksize) {
+			boff := big offset;
+			if (int (boff%big blocksize) || count%blocksize) {
 				rc <- = (nil, "unaligned read");
 				continue;
 			}
-			offset /= big blocksize;
+			boff /= big blocksize;
 			count /= blocksize;
 			buf := array [count * blocksize] of byte;
-			if (scsiread10(lun, offset, count, buf) < 0) {
+			if (scsiread10(lun, boff, count, buf) < 0) {
 				scsirequestsense(lun);
 				rc <- = (nil, "read error");
 				continue;
@@ -53,13 +54,14 @@ reader(pidc: chan of int, fileio: ref Sys->FileIO)
 	(offset, data, nil, wc) := <-fileio.write =>
 		if(wc != nil){
 			count := len data;
-			if(int (offset%big blocksize) || count%blocksize){
+			boff := big offset;
+			if(int (boff%big blocksize) || count%blocksize){
 				wc <-= (0, "unaligned write");
 				continue;
 			}
-			offset /= big blocksize;
+			boff /= big blocksize;
 			count /= blocksize;
-			if(scsiwrite10(lun, offset, count, data) < 0){
+			if(scsiwrite10(lun, boff, count, data) < 0){
 				scsirequestsense(lun);
 				wc <-= (0, "write error");
 				continue;
