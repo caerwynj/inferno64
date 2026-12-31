@@ -1,6 +1,6 @@
 Common: module {
 
-	PATH: con "/dis/scheduler/common.dis";
+	PATH: con "/dis/owen/common.dis";
 
 	ED: con Draw->Enddisc;
 	BARH: con 14;

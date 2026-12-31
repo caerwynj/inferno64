@@ -1,6 +1,6 @@
 Browser: module {
 
-	PATH: con "/dis/scheduler/browser.dis";
+	PATH: con "/dis/owen/browser.dis";
 
 	DESELECT: con 0;
 	SELECT: con 1;
