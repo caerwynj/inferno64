@@ -8,6 +8,7 @@ DIRS=\
 TARG=\
 	guide\
 	readme\
+	NextDiff\
 
 BINTARG=${TARG:%=$BIN/%}
 
@@ -20,5 +21,8 @@ $BIN/guide : guide
 
 $BIN/readme : readme
 	rm -f $BIN/readme && cp readme $BIN/readme
+
+$BIN/NextDiff : NextDiff
+	rm -f $BIN/NextDiff && cp NextDiff $BIN/NextDiff && chmod a+rx $BIN/NextDiff
 
 <$ROOT/mkfiles/mksubdirs

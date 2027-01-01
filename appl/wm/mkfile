@@ -30,6 +30,7 @@ TARG=\
 	filer.dis\
 	getauthinfo.dis\
 	keyboard.dis\
+	lens.dis\
 	logon.dis\
 	logwindow.dis\
 	man.dis\

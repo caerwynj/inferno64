@@ -14,6 +14,7 @@ DIRS=\
 	w3c\
 
 TARG=\
+	acmewin.dis\
 	arg.dis\
 	arrays.dis\
 	asn1.dis\
@@ -43,6 +44,7 @@ TARG=\
 	dict.dis\
 	dis.dis\
 	diskblocks.dis\
+	menuhit.dis\
 	disks.dis\
 	dividers.dis\
 	env.dis\

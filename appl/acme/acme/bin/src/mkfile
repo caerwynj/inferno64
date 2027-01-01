@@ -1,23 +1,44 @@
 <../../../../../mkconfig
 
 TARG=\
-	win.dis\
-	winm.dis\
+	Assist.dis\
+	Claw.dis\
+	Ctag.dis\
+	Feedkey.dis\
+	Man.dis\
+	Navigator.dis\
+	Prompt.dis\
+	Sql.dis\
 	adiff.dis\
 	agrep.dis\
-	new.dis\
-	spout.dis\
 	awd.dis\
 	cd.dis\
 	ind.dis\
+	new.dis\
+	rect.dis\
+	spout.dis\
 	unind.dis\
+	win.dis\
+	winm.dis\
 
 MODULES=\
-	
+
 SYSMODULES=\
-	sh.m\
-	sys.m\
+	acmewin.m\
+	arg.m\
+	bufio.m\
+	complete.m\
+	dial.m\
 	draw.m\
+	env.m\
+	names.m\
+	plumbmsg.m\
+	readdir.m\
+	regex.m\
+	sh.m\
+	string.m\
+	sys.m\
+	workdir.m\
 
 DISBIN=$ROOT/acme/dis
 

@@ -1,0 +1,20 @@
+<../../../../mkconfig
+
+TARG=Calendar.dis
+
+MODULES=
+
+SYSMODULES=\
+	acmewin.m\
+	arg.m\
+	bufio.m\
+	daytime.m\
+	draw.m\
+	readdir.m\
+	sh.m\
+	string.m\
+	sys.m\
+
+DISBIN=$ROOT/acme/dis
+
+<$ROOT/mkfiles/mkdis

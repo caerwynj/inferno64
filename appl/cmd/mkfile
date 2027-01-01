@@ -4,6 +4,7 @@ DIRS=\
 	auth\
 	auxi\
 	avr\
+	dict\
 	disk\
 	fs\
 	games\
@@ -29,6 +30,7 @@ TARG=\
 	9srvfs.dis\
 	9win.dis\
 	B.dis\
+	acmeevent.dis\
 	ar.dis\
 	archfs.dis\
 	auplay.dis\
@@ -53,6 +55,8 @@ TARG=\
 	cpu.dis\
 	crypt.dis\
 	date.dis\
+	ltags.dis\
+	wikifs.dis\
 	dbfs.dis\
 	dd.dis\
 	debug.dis\

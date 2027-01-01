@@ -1,4 +1,4 @@
-implement Mailpop3;
+implement mailpop3;
 
 include "sys.m";
 include "draw.m";
@@ -6,8 +6,14 @@ include "bufio.m";
 include "daytime.m";
 include "sh.m";
 include "pop3.m";
+include "acmewin.m";
+include "arg.m";
+	arg: Arg;
+include "encoding.m";
+	enc: Encoding;
+include "factotum.m";
 
-Mailpop3 : module {
+mailpop3 : module {
 	init : fn(ctxt : ref Draw->Context, argl : list of string);
 };
 
@@ -15,6 +21,8 @@ sys : Sys;
 bufio : Bufio;
 daytime : Daytime;
 pop3 : Pop3;
+acmewin: Acmewin;
+Win, Event: import acmewin;
 
 OREAD, OWRITE, ORDWR, FORKENV, NEWFD, FORKFD, NEWPGRP, UTFmax : import Sys;
 FD, Dir : import sys;
@@ -22,7 +30,7 @@ fprint, sprint, sleep, create, open, read, write, remove, stat, fstat, fwstat, f
 Context : import Draw;
 EOF : import Bufio;
 Iobuf : import bufio;
-time : import daytime;
+Tm, time : import daytime;
 
 DIRLEN : con 116;
 PNPROC, PNGROUP : con iota;
@@ -34,46 +42,10 @@ OCEXEC : con 0;
 CHEXCL : con 0; # 16r20000000;
 CHAPPEND : con 0; # 16r40000000;
 
-Win : adt {
-	winid : int;
-	addr : ref FD;
-	body : ref Iobuf;
-	ctl : ref FD;
-	data : ref FD;
-	event : ref FD;
-	buf : array of byte;
-	bufp : int;
-	nbuf : int;
-
-	wnew : fn() : ref Win;
-	wwritebody : fn(w : self ref Win, s : string);
-	wread : fn(w : self ref Win, m : int, n : int) : string;
-	wclean : fn(w : self ref Win);
-	wname : fn(w : self ref Win, s : string);
-	wdormant : fn(w : self ref Win);
-	wevent : fn(w : self ref Win, e : ref Event);
-	wshow : fn(w : self ref Win);
-	wtagwrite : fn(w : self ref Win, s : string);
-	wwriteevent : fn(w : self ref Win, e : ref Event);
-	wslave : fn(w : self ref Win, c : chan of Event);
-	wreplace : fn(w : self ref Win, s : string, t : string);
-	wselect : fn(w : self ref Win, s : string);
-	wsetdump : fn(w : self ref Win, s : string, t : string);
-	wdel : fn(w : self ref Win, n : int) : int;
-	wreadall : fn(w : self ref Win) : string;
-
- 	ctlwrite : fn(w : self ref Win, s : string);
- 	getec : fn(w : self ref Win) : int;
- 	geten : fn(w : self ref Win) : int;
- 	geter : fn(w : self ref Win, s : array of byte) : (int, int);
- 	openfile : fn(w : self ref Win, s : string) : ref FD;
- 	openbody : fn(w : self ref Win, n : int);
-};
 
 Mesg : adt {
 	w : ref Win;
 	id : int;
-	popno : int;
 	hdr : string;
 	realhdr : string;
 	replyto : string;
@@ -84,7 +56,12 @@ Mesg : adt {
 	box : cyclic ref Box;
 	isopen : int;
 	posted : int;
+	
 	deleted : int;
+	date: int;
+	from: string;
+	encoding: string;
+	popno : int;
 
 	read : fn(b : ref Box) : ref Mesg;
 	open : fn(m : self ref Mesg);
@@ -110,6 +87,7 @@ Box : adt {
  	cdel : chan of ref Mesg;
 	cevent : chan of Event;
 	cmore : chan of int;
+	
 	lst : list of int;
 	s : string;
 	
@@ -128,18 +106,6 @@ Box : adt {
 	event : fn(b : self ref Box, e : ref Event);
 
 	command : fn(b : self ref Box, s : string) : int;
-};
-
-Event : adt {
-	c1 : int;
-	c2 : int;
-	q0 : int;
-	q1 : int;
-	flag : int;
-	nb : int;
-	nr : int;
-	b : array of byte;
-	r : array of int;
 };
 
 Lock : adt {
@@ -167,16 +133,35 @@ mailctxt : ref Context;
 stdout, stderr : ref FD;
 
 killing : int = 0;
+usessl := 0;
 
-init(ctxt : ref Context, nil : list of string)
+server: string;
+
+init(ctxt : ref Context, args : list of string)
 {
 	mailctxt = ctxt;
 	sys = load Sys Sys->PATH;
 	bufio = load Bufio Bufio->PATH;
 	daytime = load Daytime Daytime->PATH;
 	pop3 = load Pop3 Pop3->PATH;
+	acmewin = load Acmewin Acmewin->PATH;
+	arg = load Arg Arg->PATH;
+	acmewin->init();
 	stdout = fildes(1);
 	stderr = fildes(2);
+	arg->init(args);
+	while((c := arg->opt()) != 0)
+	case c {
+	'u'  => user = arg->earg();
+	't' => usessl = 1;
+	's' => server = arg->earg();
+	}
+	if(server != nil){
+		factotum := load Factotum Factotum->PATH;
+		factotum->init();
+		(user, pwd) = factotum->getuserpasswd(sys->sprint("proto=pass service=pop3 dom=%s", server));
+	}
+	args = arg->argv();
 	main();
 }
 
@@ -418,7 +403,7 @@ pop3open(lck : int)
 	if (lck)
 		pop3lock.lock();
 	if (!pop3conn) {
-		(ok, s) := pop3->open(user, pwd, nil);
+		(ok, s) := pop3->open(user, pwd, server);
 		if (ok < 0) {
 			if (!pop3bad) {
 				fprint(stderr, "mail: could not connect to POP3 mail server : %s\n", s);
@@ -561,9 +546,8 @@ main()
 	date = time();
 	if(date==nil)
 		error("can't get current time");
-	user = getuser();
 	if(user == nil)
-		user = "Wile.E.Coyote";
+		user = getuser();
 	readonly = False;
 	pop3lock = Lock.init();
 	mbox = mbox.read(readonly);
@@ -575,7 +559,7 @@ main()
 timeslave(b : ref Box, c : chan of int)
 {
 	for(;;){
-		sleep(30*1000);
+		sleep(60*3*1000);
 		pop3open(1);
 		leng := pop3stat(b);
 		pop3close(1);
@@ -584,292 +568,7 @@ timeslave(b : ref Box, c : chan of int)
 	}
 }
 
-Win.wnew() : ref Win
-{
-	w := ref Win;
-	buf := array[12] of byte;
-	w.ctl = open("/chan/new/ctl", ORDWR);
-	if(w.ctl==nil || read(w.ctl, buf, 12)!=12)
-		error("can't open window ctl file: %r");
-	w.ctlwrite("noscroll\n");
-	w.winid = int string buf;
-	w.event = w.openfile("event");
-	w.addr = nil;	# will be opened when needed
-	w.body = nil;
-	w.data = nil;
-	w.bufp = w.nbuf = 0;
-	w.buf = array[512] of byte;
-	return w;
-}
-
-Win.openfile(w : self ref Win, f : string) : ref FD
-{
-	buf := sprint("/chan/%d/%s", w.winid, f);
-	fd := open(buf, ORDWR|OCEXEC);
-	if(fd == nil)
-		error(sprint("can't open window %s file: %r", f));
-	return fd;
-}
-
-Win.openbody(w : self ref Win, mode : int)
-{
-	buf := sprint("/chan/%d/body", w.winid);
-	w.body = bufio->open(buf, mode|OCEXEC);
-	if(w.body == nil)
-		error("can't open window body file: %r");
-}
-
-Win.wwritebody(w : self ref Win, s : string)
-{
-	n := len s;
-	if(w.body == nil)
-		w.openbody(OWRITE);
-	if(w.body.puts(s) != n)
-		error("write error to window: %r");
-}
-
-Win.wreplace(w : self ref Win, addr : string, repl : string)
-{
-	if(w.addr == nil)
-		w.addr = w.openfile("addr");
-	if(w.data == nil)
-		w.data = w.openfile("data");
-	if(swrite(w.addr, addr) < 0){
-		fprint(stderr, "mail: warning: bad address %s:%r\n", addr);
-		return;
-	}
-	if(swrite(w.data, repl) != len repl)
-		error("writing data: %r");
-}
-
-nrunes(s : array of byte, nb : int) : int
-{
-	i, n : int;
-
-	n = 0;
-	for(i=0; i<nb; n++) {
-		(nil, b, ok) := byte2char(s, i);
-		if (!ok)
-			error("help needed in nrunes()");
-		i += b;
-	}
-	return n;
-}
-
-Win.wread(w : self ref Win, q0 : int, q1 : int) : string
-{
-	m, n, nr : int;
-	s, buf : string;
-	b : array of byte;
-
-	b = array[256] of byte;
-	if(w.addr == nil)
-		w.addr = w.openfile("addr");
-	if(w.data == nil)
-		w.data = w.openfile("data");
-	s = nil;
-	m = q0;
-	while(m < q1){
-		buf = sprint("#%d", m);
-		if(swrite(w.addr, buf) != len buf)
-			error("writing addr: %r");
-		n = read(w.data, b, len b);
-		if(n <= 0)
-			error("reading data: %r");
-		nr = nrunes(b, n);
-		while(m+nr >q1){
-			do; while(n>0 && (int b[--n]&16rC0)==16r80);
-			--nr;
-		}
-		if(n == 0)
-			break;
-		s += string b[0:n];
-		m += nr;
-	}
-	return s;
-}
-
-Win.wshow(w : self ref Win)
-{
-	w.ctlwrite("show\n");
-}
-
-Win.wsetdump(w : self ref Win, dir : string, cmd : string)
-{
-	t : string;
-
-	if(dir != nil){
-		t = "dumpdir " + dir + "\n";
-		w.ctlwrite(t);
-		t = nil;
-	}
-	if(cmd != nil){
-		t = "dump " + cmd + "\n";
-		w.ctlwrite(t);
-		t = nil;
-	}
-}
-
-Win.wselect(w : self ref Win, addr : string)
-{
-	if(w.addr == nil)
-		w.addr = w.openfile("addr");
-	if(swrite(w.addr, addr) < 0)
-		error("writing addr");
-	w.ctlwrite("dot=addr\n");
-}
-
-Win.wtagwrite(w : self ref Win, s : string)
-{
-	fd : ref FD;
-
-	fd = w.openfile("tag");
-	if(swrite(fd, s) != len s)
-		error("tag write: %r");
-	fd = nil;
-}
-
-Win.ctlwrite(w : self ref Win, s : string)
-{
-	if(swrite(w.ctl, s) != len s)
-		error("write error to ctl file: %r");
-}
-
-Win.wdel(w : self ref Win, sure : int) : int
-{
-	if (w == nil)
-		return False;
-	if(sure)
-		swrite(w.ctl, "delete\n");
-	else if(swrite(w.ctl, "del\n") != 4)
-		return False;
-	w.wdormant();
-	w.ctl = nil;
-	w.event = nil;
-	return True;
-}
-
-Win.wname(w : self ref Win, s : string)
-{
-	w.ctlwrite("name " + s + "\n");
-}
-
-Win.wclean(w : self ref Win)
-{
-	if(w.body != nil)
-		w.body.flush();
-	w.ctlwrite("clean\n");
-}
-
-Win.wdormant(w : self ref Win)
-{
-	w.addr = nil;
-	if(w.body != nil){
-		w.body.close();
-		w.body = nil;
-	}
-	w.data = nil;
-}
-
-Win.getec(w : self ref Win) : int
-{
-	if(w.nbuf == 0){
-		w.nbuf = read(w.event, w.buf, len w.buf);
-		if(w.nbuf <= 0 && !killing) {
-			error("event read error: %r");
-		}
-		w.bufp = 0;
-	}
-	w.nbuf--;
-	return int w.buf[w.bufp++];
-}
-
-Win.geten(w : self ref Win) : int
-{
-	n, c : int;
-
-	n = 0;
-	while('0'<=(c=w.getec()) && c<='9')
-		n = n*10+(c-'0');
-	if(c != ' ')
-		error("event number syntax");
-	return n;
-}
-
-Win.geter(w : self ref Win, buf : array of byte) : (int, int)
-{
-	r, m, n, ok : int;
-
-	r = w.getec();
-	buf[0] = byte r;
-	n = 1;
-	if(r >= Runeself) {
-		for (;;) {
-			(r, m, ok) = byte2char(buf[0:n], 0);
-			if (m > 0)
-				return (r, n);
-			buf[n++] = byte w.getec();
-		}
-	}
-	return (r, n);
-}
-
-Win.wevent(w : self ref Win, e : ref Event)
-{
-	i, nb : int;
-
-	e.c1 = w.getec();
-	e.c2 = w.getec();
-	e.q0 = w.geten();
-	e.q1 = w.geten();
-	e.flag = w.geten();
-	e.nr = w.geten();
-	if(e.nr > EVENTSIZE)
-		error("event string too long");
-	e.nb = 0;
-	for(i=0; i<e.nr; i++){
-		(e.r[i], nb) = w.geter(e.b[e.nb:]);
-		e.nb += nb;
-	}
-	e.r[e.nr] = 0;
-	e.b[e.nb] = byte 0;
-	c := w.getec();
-	if(c != '\n')
-		error("event syntax 2");
-}
-
-Win.wslave(w : self ref Win, ce : chan of Event)
-{
-	e : ref Event;
-
-	e = newevent();
-	for(;;){
-		w.wevent(e);
-		ce <-= *e;
-	}
-}
-
-Win.wwriteevent(w : self ref Win, e : ref Event)
-{
-	fprint(w.event, "%c%c%d %d\n", e.c1, e.c2, e.q0, e.q1);
-}
-
-Win.wreadall(w : self ref Win) : string
-{
-	s, t : string;
-
-	if(w.body != nil)
-		w.body.close();
-	w.openbody(OREAD);
-	s = nil;
-	while ((t = w.body.gets('\n')) != nil)
-		s += t;
-	w.body.close();
-	w.body = nil;
-	return s;
-}
-
-None, Unknown, Ignore, CC, From, ReplyTo, Sender, Subject, Re, To, Date, Received : con iota;
+None,Unknown,Ignore,CC,From,ReplyTo,Sender,Subject,Re,To, Date, Received, TransferEncoding : con iota;
 NHeaders : con 200;
 
 Hdrs : adt {
@@ -887,7 +586,7 @@ hdrs := array[NHeaders+1] of {
 	Hdrs ( "Re:",				Re ),
 	Hdrs ( "To:",				To ),
 	Hdrs ( "Date:",				Date),
-	Hdrs ( "Received:",			Received),
+	Hdrs ("Content-Transfer-Encoding:", TransferEncoding),
  * => Hdrs ( "",					0 ),
 };
 
@@ -968,56 +667,16 @@ Mesg.read(b : ref Box) : ref Mesg
 	s : string;
 	n, typex : int;
 
-	for(;;){
-		s = b.readline();
-		n = len s;
-		if(n <= 0)
-			return nil;
-		if(n >= 5 && (s[0:5] == "From:" || s[0:5] == "From "))
-			break;
-	}
+	s = b.readline();
+	if(s == nil)
+		return nil;
+	b.unreadline();
+
 {
-	if(n < 5 || (s[0:5] !="From " && s[0:5] != "From:"))
-		raise("e");
 	m = newmesg();
 	m.popno = b.popno;
 	if (m.popno == 0)
 		error("bad pop3 id");
-	m.realhdr = s;
-	# toss 'From ' 
-	s = s[5:];
-	n -= 5;
-	# toss spaces/tabs
-	while (n > 0 && (s[0] == ' ' || s[0] == '\t')) {
-		s = s[1:];
-		n--;
-	}
-	m.hdr = s;
-	# convert first blank to tab 
-	s0 := strchr(m.hdr, ' ');
-	if(s0 >= 0){
-		m.hdr[s0] = '\t';
-		# drop trailing seconds, time zone, and year if match local year 
-		t := n-6;
-		if(t <= 0)
-			raise("e");
-		if(m.hdr[t:n-1] == date[23:]){
-			m.hdr = m.hdr[0:t] + "\n";	# drop year for sure
-			t = -1;
-			s1 := strchr(m.hdr[s0:], ':');
-			if(s1 >= 0)
-				t = strchr(m.hdr[s0+s1+1:], ':');
-			if(t >= 0)	# drop seconds and time zone 
-				m.hdr = m.hdr[0:s0+s1+t+1] + "\n";
-			else{	# drop time zone 
-				t = strchr(m.hdr[s0+s1+1:], ' ');
-				if(t >= 0)
-					m.hdr = m.hdr[0:s0+s1+t+1] + "\n";
-			}
-			n = len m.hdr;
-		}
-	}
-	m.lline1 = n;
 	m.text = nil;
 	# read header 
 loop:
@@ -1032,6 +691,7 @@ loop:
 		From =>
 			if(m.replyto == nil)
 				m.replyto = s[5:];
+			m.from = s[5:];
 			break;
 		Subject =>
 			m.subj = s[8:];
@@ -1040,10 +700,16 @@ loop:
 			m.subj = s[3:];
 			break;
 		Date =>
+			m.date = mktime(s[5:]);
 			break;
+		TransferEncoding =>
+			m.encoding = s[27:];
+#			sys->print("%s", m.encoding);
+			if(len m.encoding >= 6 && m.encoding[0:6] == "base64")
+				enc = load Encoding Encoding->BASE64PATH;
 		}
 		m.realhdr += s;
-		if(typex != Ignore)
+		if(typex != Ignore && typex != Unknown)
 			m.hdr += s;
 	}
 	# read body 
@@ -1052,16 +718,16 @@ loop:
 		n = len s;
 		if(n <= 0)
 			break;
-#		if(len s >= 5 && (s[0:5] == "From " || s[0:5] == "From:")){
-#			b.unreadline();
-#			break;
-#		}
+		if(enc != nil){
+			if(len s > 1 && s[len s - 1] == '\n')
+				s = s[:len s - 1];
+			if(len s > 1)
+				s = string enc->dec(s);
+		}
 		m.text += s;
 	}
-	# remove trailing "morF\n" 
-	l := len m.text;
-	if(l>6 && m.text[l-6:] == "\nmorF\n")
-		m.text = m.text[0:l-5];
+#	sys->print("END");
+	enc = nil;
 	m.box = b;
 	return m;
 }
@@ -1099,7 +765,7 @@ replyaddr(r : string) : string
 		if(q < 0)
 			r = r[p+1:];
 		else
-			r = r[p+1:p+q] + "\n";
+			r = r[p+1:p+1+q] + "\n";
 		return r;
 	}
 	p = strchr(r, '(');
@@ -1118,13 +784,8 @@ Mesg.mkreply(m : self ref Mesg)
 	r : ref Mesg;
 
 	r = newmesg();
-	if(m.replyto != nil){
-		r.hdr = replyaddr(m.replyto);
-		r.lline1 = len r.hdr;
-	}else{
-		r.hdr = m.hdr[0:m.lline1];
-		r.lline1 = m.lline1;	# was len m.hdr;
-	}
+	r.hdr = replyaddr(m.replyto);
+	r.lline1 = len r.hdr;
 	if(m.subj != nil){
 		if(StRnCmP(m.subj, "re:", 3)==0 || StRnCmP(m.subj, " re:", 4)==0)
 			r.text = "Subject:" + m.subj + "\n";
@@ -1163,8 +824,12 @@ Mesg.open(m : self ref Mesg)
 	if(m.isopen)
 		return;
 	m.w = Win.wnew();
-	if(m.id != 0)
-		m.w.wwritebody("From ");
+	if(m.id != 0){
+		from := replyaddr(m.from);
+		if(from[len from - 1] == '\n')
+			from = from[:len from -1];
+		m.w.wwritebody("From " + fromdisp(m));
+	}
 	m.w.wwritebody(m.hdr);
 	m.w.wwritebody(m.text);
 	if(m.id){
@@ -1269,7 +934,7 @@ Mesg.command(m : self ref Mesg, s : string) : int
 		while(len s > 0 && (s[0]==' ' || s[0]=='\t' || s[0]=='\n'))
 			s = s[1:];
 		if(s == nil)
-			m.save("stored");
+			m.save("/mail/box/" + user + "/stored");
 		else{
 			ss := 0;
 			while(ss < len s && s[ss]!=' ' && s[ss]!='\t' && s[ss]!='\n')
@@ -1303,7 +968,6 @@ Mesg.command(m : self ref Mesg, s : string) : int
 Mesg.save(m : self ref Mesg, base : string)
 {
 	s, buf : string;
-	n : int;
 	fd : ref FD;
 	b : ref Iobuf;
 
@@ -1323,12 +987,17 @@ Mesg.save(m : self ref Mesg, base : string)
 	b = bufio->fopen(fd, OWRITE);
 	# seek to end in case file isn't append-only 
 	b.seek(big 0, 2);
+
+	# TODO: create the plan9 header so Mail can read it. and quote From 
+	# inside the body.
 	# use edited headers: first line of real header followed by remainder of selected ones 
-	for(n=0; n<len m.realhdr && m.realhdr[n++]!='\n'; )
-		;
-	b.puts(m.realhdr[0:n]);
-	b.puts(m.hdr[m.lline1:]);
+	from := replyaddr(m.from);
+	if(from[len from - 1] == '\n')
+		from = from[:len from -1];
+	b.puts("From " + from + " " + daytime->text(daytime->local(m.date)) + "\n");
+	b.puts(m.hdr);
 	b.puts(m.text);
+	b.puts("\n");
 	b.close();
 	b = nil;
 	fd = nil;
@@ -1341,18 +1010,25 @@ exception{
 }
 }
 
+fromdisp(m: ref Mesg): string
+{
+	from := replyaddr(m.from);
+	if(from[len from - 1] == '\n')
+		from = from[:len from -1];
+	return from + "\t" + daytime->filet(daytime->now(), m.date) + "\n";
+}
+
 Mesg.send(m : self ref Mesg)
 {
 	s, buf : string;
 	t, u : int;
-	a, b : list of string;
+	a : list of string;
 	n : int;
 	p : array of ref FD;
 	c : chan of int;
 
 	p = array[2] of ref FD;
 	s = m.w.wreadall();
-	a = "sendmail" :: nil;
 	if(len s >= 5 && (s[0:5] == "From " || s[0:5] == "From:"))
 		s = s[5:];
 	for(t=0; t < len s && s[t]!='\n' && s[t]!='\t';){
@@ -1365,10 +1041,10 @@ Mesg.send(m : self ref Mesg)
 			break;
 		a = s[u:t] :: a;
 	}
-	b = nil;
-	for ( ; a != nil; a = tl a)
-		b = hd a :: b;
-	a = b;
+	if(usessl)
+		a = "sendmail" :: "-a" :: a;
+	else
+		a = "sendmail" :: a;
 	while(t < len s && s[t]!='\n')
 		t++;
 	if(s[t] == '\n')
@@ -1401,34 +1077,36 @@ Box.read(readonly : int) : ref Box
 	b.leng = 0;
 	b.readonly = readonly;
 	b.w = Win.wnew();
-	b.w.wwritebody("Password:");
 	b.w.wname("Mail/box/");
-	b.w.wclean();
-	b.w.wselect("$");
-	b.w.ctlwrite("noecho\n");
 	b.cevent = chan of Event;
 	spawn b.w.wslave(b.cevent);
-	e := ref Event;
-	for (;;) {
-		sleep(1000);
-		s := b.w.wreadall();
-		lens := len s;
-		if (lens >= 10 && s[0:9] == "Password:" && s[lens-1] == '\n') {
-			pwd = s[9:lens-1];
-			for (i := 0; i < lens; i++)
-				s[i] = '\b';
-			b.w.wwritebody(s);
-			break;
-		}
-		alt {
-			*e = <-b.cevent =>
-				b.event(e);
+	if(pwd == nil){
+		b.w.wwritebody("Password:");
+		b.w.wclean();
+		b.w.wselect("$");
+		b.w.ctlwrite("noecho\n");
+		e := ref Event;
+		for (;;) {
+			sleep(1000);
+			s := b.w.wreadall();
+			lens := len s;
+			if (lens >= 10 && s[0:9] == "Password:" && s[lens-1] == '\n') {
+				pwd = s[9:lens-1];
+				for (i := 0; i < lens; i++)
+					s[i] = '\b';
+				b.w.wwritebody(s);
 				break;
-			* =>
-				break;
+			}
+			alt {
+				*e = <-b.cevent =>
+					b.event(e);
+					break;
+				* =>
+					break;
+			}
 		}
+		b.w.ctlwrite("echo\n");
 	}
-	b.w.ctlwrite("echo\n");
 	pop3open(1);
 	pop3init(b);
 	while((m = m.read(b)) != nil){
@@ -1440,15 +1118,13 @@ Box.read(readonly : int) : ref Box
 	pop3close(1);
 	if (b.leng != b.nm)
 		error("bad message count in Box.read()");
-	# b.w = Win.wnew();
 	for(m=b.m; m != nil; m=m.next){
 		if(m.subj != nil)
-			buf = sprint("%d\t%s\t %s", m.id, m.hdr[0:m.lline1], m.subj);
+			buf = sprint("%d\t%s\t %s", m.id, fromdisp(m), m.subj);
 		else
-			buf = sprint("%d\t%s", m.id, m.hdr[0:m.lline1]);
+			buf = sprint("%d\t%s", m.id, fromdisp(m));
 		b.w.wwritebody(buf);
 	}
-	# b.w.wname("Mail/box/");
 	if(b.readonly)
 		b.w.wtagwrite("Mail");
 	else
@@ -1481,9 +1157,9 @@ Box.readmore(b : self ref Box, lck : int)
 		n++;
 		m.id = b.nm;
 		if(m.subj != nil)
-			buf  = sprint("%d\t%s\t  %s", m.id, m.hdr[0:m.lline1], m.subj);
+			buf  = sprint("%d\t%s\t  %s", m.id, fromdisp(m), m.subj);
 		else
-			buf = sprint("%d\t%s", m.id, m.hdr[0:m.lline1]);
+			buf = sprint("%d\t%s", m.id, fromdisp(m));
 		b.w.wreplace("0", buf);
 		new = True;
 	}
@@ -1717,4 +1393,65 @@ Box.rewrite(b : self ref Box)
 	b.w.wclean();
 	b.clean = True;
 	b.readmore(0);	# updates pop nos
+}
+
+wkday := array[] of {
+	"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"
+};
+
+month := array[] of {
+	"Jan", "Feb", "Mar", "Apr", "May", "Jun",
+	"Jul", "Aug", "Sep", "Oct", "Nov", "Dec"
+};
+
+blanktm: Tm;
+mktime(s: string): int
+{
+	tm := ref blanktm;
+
+#	tm = daytime->string2tm(s);
+#	if(tm == nil)
+#		return daytime->now();
+#	else
+#		daytime->tm2epoch(tm);
+
+	(nil, fl) := sys->tokenize(s, " \t\n\r,():");
+
+	
+	day := hd fl;
+	for(i := 0; i < len wkday; i++)
+		if(wkday[i] == day)
+			break;
+	if(i < len wkday){
+		tm.wday = i;
+		fl = tl fl;
+	}
+	tm.mday = int hd fl;
+	fl = tl fl;
+
+	mon := hd fl;
+	for(i = 0; i < len month; i++)
+		if(month[i] == mon)
+			break;
+	tm.mon = i;
+	fl = tl fl;
+
+	tm.year = int hd fl - 1900;
+	fl = tl fl;
+
+	tm.hour = int hd fl;
+	fl = tl fl;
+	tm.min = int hd fl;
+	fl = tl fl;
+	tm.sec = int hd fl;
+	fl = tl fl;
+
+	zone := hd fl;
+	if(zone[0] == '-' || zone[1] == '+'){
+		tm.tzoff = (int zone[1:3] * 60 * 60) + (int zone[3:5] * 60);
+		if(zone[0] == '-')
+			tm.tzoff = - tm.tzoff;
+	}else
+		tm.zone = zone;
+	return daytime->tm2epoch(tm);
 }
