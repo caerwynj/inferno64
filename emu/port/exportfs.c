@@ -13,7 +13,9 @@ enum
 	MAXFDATA	= 8192,
 	MAXRPCDEF		= IOHDRSZ+MAXFDATA,	/* initial/default */
 	MAXRPCMAX	= IOHDRSZ+64*1024,	/* most every allowed */
-	MSGHDRSZ	= BIT32SZ+BIT8SZ+BIT16SZ
+	MSGHDRSZ	= BIT32SZ+BIT8SZ+BIT16SZ,
+	MAXEXSLAVES	= 64,
+	MAXIDLEEXSLAVES	= 8
 };
 
 struct Export
@@ -72,6 +74,8 @@ struct
 	Rendez	rwait;
 	Exq	*head;		/* work waiting for a slave */
 	Exq	*tail;
+	int	nslaves;	/* total live exslave kprocs */
+	int	nidle;		/* exslaves waiting for work */
 }exq;
 
 static void	exshutdown(Export*);
@@ -153,8 +157,10 @@ export(int fd, char *dir, int async)
 	fs->async = async;
 
 	if(async){
-		if(waserror())
+		if(waserror()){
+			exfree(fs);
 			return -1;
+		}
 		kproc("exportfs", exportproc, fs, 0);
 		poperror();
 	}else
@@ -324,17 +330,23 @@ exportproc(void *a)
 			continue;
 		}
 
-		lock(&exq.l);
-		if(exq.head == nil)
-			exq.head = q;
-		else
-			exq.tail->next = q;
-		q->next = nil;
-		exq.tail = q;
-		unlock(&exq.l);
-		if(exq.qwait.head == nil)
-			kproc("exslave", exslave, nil, 0);
-		Wakeup(&exq.rwait);
+		{
+			int spawn_slave;
+			lock(&exq.l);
+			if(exq.head == nil)
+				exq.head = q;
+			else
+				exq.tail->next = q;
+			q->next = nil;
+			exq.tail = q;
+			spawn_slave = (exq.nidle == 0 && exq.nslaves < MAXEXSLAVES);
+			if(spawn_slave)
+				exq.nslaves++;
+			unlock(&exq.l);
+			if(spawn_slave)
+				kproc("exslave", exslave, nil, 0);
+			Wakeup(&exq.rwait);
+		}
 	}
 
 	if(exdebug){
@@ -501,15 +513,31 @@ exslave(void *a)
 	USED(a);
 
 	for(;;){
+		lock(&exq.l);
+		if(exq.head == nil && exq.nidle >= MAXIDLEEXSLAVES){
+			exq.nslaves--;
+			unlock(&exq.l);
+			up->env->pgrp = nil;
+			up->env->egrp = nil;
+			up->env->fgrp = nil;
+			pexit("exslave idle", 0);
+		}
+		exq.nidle++;
+		unlock(&exq.l);
+
 		qlock(&exq.qwait);
 		if(waserror()){
 			qunlock(&exq.qwait);
+			lock(&exq.l);
+			exq.nidle--;
+			unlock(&exq.l);
 			continue;
 		}
 		Sleep(&exq.rwait, exwork, nil);
 		poperror();
 
 		lock(&exq.l);
+		exq.nidle--;
 		q = exq.head;
 		if(q == nil) {
 			unlock(&exq.l);
@@ -517,6 +545,8 @@ exslave(void *a)
 			continue;
 		}
 		exq.head = q->next;
+		if(exq.head != nil)
+			Wakeup(&exq.rwait);
 
 		qunlock(&exq.qwait);
 

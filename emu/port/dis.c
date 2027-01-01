@@ -22,8 +22,13 @@ struct
 	Proc*	vmq;		/* queue of procs wanting vm */
 	Proc*	vmqt;
 	Proc*	idlevmq;	/* queue of procs wanting work */
+	int	nidlevm;	/* count of idle vmachine procs */
 	Atidle*	idletasks;
 } isched;
+
+enum {
+	MAXIDLEVM = 16
+};
 
 extern	int	bflag;
 int	cflag;
@@ -874,6 +879,8 @@ release(void)
 	}
 	p = *pq;
 	*pq = p->qnext;
+	if(pq == &isched.idlevmq)
+		isched.nidlevm--;
 	unlock(&isched.l);
 
 	osready(p);		/* wake up thread to run VM */
@@ -901,8 +908,15 @@ iyield(void)
 		if(!once++)
 			print("tell charles: #%p->type==%d\n", up, up->type);
 	}
+	if(isched.nidlevm >= MAXIDLEVM && up->env == &up->defenv &&
+	   up->defenv.pgrp == nil && up->defenv.fgrp == nil && up->defenv.egrp == nil) {
+		unlock(&isched.l);
+		osready(p);		/* wake up acquiring kproc */
+		pexit("vmachine idle", 0);
+	}
 	up->qnext = isched.idlevmq;
 	isched.idlevmq = up;
+	isched.nidlevm++;
 
 	unlock(&isched.l);
 	osready(p);		/* wake up acquiring kproc */
@@ -925,8 +939,14 @@ startup(void)
 		unlock(&isched.l);
 		return;
 	}
+	if(isched.nidlevm >= MAXIDLEVM && up->env == &up->defenv &&
+	   up->defenv.pgrp == nil && up->defenv.fgrp == nil && up->defenv.egrp == nil) {
+		unlock(&isched.l);
+		pexit("vmachine idle", 0);
+	}
 	up->qnext = isched.idlevmq;
 	isched.idlevmq = up;
+	isched.nidlevm++;
 	unlock(&isched.l);
 
 	osblock();
