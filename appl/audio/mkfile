@@ -1,0 +1,26 @@
+<../../mkconfig
+
+TARG=\
+	sequencer.dis\
+	sequencer4.dis\
+	synth.dis\
+
+MODULES=\
+
+SYSMODULES=\
+	arg.m\
+	bufio.m\
+	dialog.m\
+	draw.m\
+	dsp.m\
+	math.m\
+	selectfile.m\
+	sequencer.m\
+	string.m\
+	sys.m\
+	tk.m\
+	tkclient.m\
+
+DISBIN=$ROOT/dis/audio
+
+<$ROOT/mkfiles/mkdis

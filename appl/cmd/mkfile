@@ -55,7 +55,14 @@ TARG=\
 	cpu.dis\
 	crypt.dis\
 	date.dis\
+	granulator.dis\
+	iaf2txt.dis\
+	iaf2wav.dis\
 	ltags.dis\
+	markov.dis\
+	txt2iaf.dis\
+	wavloop.dis\
+	wavplay.dis\
 	wikifs.dis\
 	dbfs.dis\
 	dd.dis\

@@ -10,6 +10,7 @@ DIRS=\
 
 TARG=\
 	about.dis\
+	audioplay.dis\
 	avi.dis\
 	bounce.dis\
 	brutus.dis\
@@ -43,6 +44,7 @@ TARG=\
 	pinboard.dis\
 	polyhedra.dis\
 	prof.dis\
+	scope.dis\
 ##	qt.dis\
 	readmail.dis\
 	remotelogon.dis\

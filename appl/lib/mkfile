@@ -44,6 +44,8 @@ TARG=\
 	dict.dis\
 	dis.dis\
 	diskblocks.dis\
+	dsp.dis\
+	fft.dis\
 	menuhit.dis\
 	disks.dis\
 	dividers.dis\
