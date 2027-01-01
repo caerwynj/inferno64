@@ -52,11 +52,19 @@ read_small(path: string): string
 	fd := sys->open(path, Sys->OREAD);
 	if(fd == nil)
 		return nil;
-	buf := array[512] of byte;
-	n := sys->read(fd, buf, len buf);
-	if(n <= 0)
+	out := "";
+	buf := array[4096] of byte;
+	for(;;) {
+		n := sys->read(fd, buf, len buf);
+		if(n <= 0)
+			break;
+		out += string buf[0:n];
+		if(len out >= 65536)
+			break;
+	}
+	if(len out == 0)
 		return nil;
-	return trimws(string buf[0:n]);
+	return trimws(out);
 }
 
 exec_sql(db: ref Sqlite->Conn, q: string)
