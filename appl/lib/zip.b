@@ -655,8 +655,8 @@ Fio:
 		docrc = docrc && prevoff == roff0;
 		if(docrc) {
 			crc = crc32(crc, buf[:nn]);
-			if(nn == 0 && ~crc != int hdrcrc) {
-				rc <-= (nil, sprint("crc mismatch, expected %bux, calculated %ux", hdrcrc, ~crc));
+			if(nn == 0 && (big (~crc) & big 16rffffffff) != (hdrcrc & big 16rffffffff)) {
+				rc <-= (nil, sprint("crc mismatch, expected %bux, calculated %bux", hdrcrc & big 16rffffffff, big (~crc) & big 16rffffffff));
 				break Fio;
 			}
 			prevoff += nn;
@@ -728,8 +728,8 @@ Fio:
 				if(len rq.buf != 0)
 					say(sprint("%d leftover bytes", len rq.buf));
 				crc = ~crc;
-				if(crc != int hdrcrc) {
-					rc <-= (nil, sprint("crc mismatch, expected %bux, calculated %ux", hdrcrc, crc));
+				if((big crc & big 16rffffffff) != (hdrcrc & big 16rffffffff)) {
+					rc <-= (nil, sprint("crc mismatch, expected %bux, calculated %bux", hdrcrc & big 16rffffffff, big crc & big 16rffffffff));
 					break Fio;
 				}
 				rc <-= (array[0] of byte, nil);

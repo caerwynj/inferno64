@@ -61,6 +61,13 @@ data isfile     $1
 plumb alwaysstart sqlite
 plumb start /dis/wm/sqlite.dis $file
 
+# ZIP / JAR / EPUB archives mount via zipfs and open in Filer
+kind is text
+data matches '([!.a-zA-Z0-9_/\- ]+\.(zip|ZIP|jar|JAR|epub|EPUB))'
+data isfile     $1
+plumb alwaysstart zip
+plumb start /dis/zip/zipbrowse.dis $file
+
 # markdown files (including paths with spaces/slashes/hyphens), possibly tagged by line number, go to wm/brutus
 kind is text
 data matches '([!.a-zA-Z0-9_/\- ()]+\.md)(:[0-9]+)?'

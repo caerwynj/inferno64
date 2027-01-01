@@ -1,0 +1,46 @@
+.TH STOREFS 4
+.SH NAME
+storefs \- Styx catalog server for Inferno !Apps and cards
+.SH SYNOPSIS
+.B storefs
+[
+.B -D
+] [
+.BI -m " mntpt"
+] [
+.BI -a " appsdir"
+]
+.SH DESCRIPTION
+.I Storefs
+serves a Styx file system exposing installed Inferno
+.B /Apps/!*
+bundles as a browsable catalog (typically mounted at
+.B /n/store
+and registered as
+.B resource store
+in
+.IR registry (4)).
+.SS Files
+.TP
+.B catalog
+Tab-separated catalog of bundles: name, category, status, launcher target, and description.
+.TP
+.B installed
+Newline-separated list of installed bundle names.
+.TP
+.B ctl
+Read summary; write
+.B refresh
+to rescan
+.IR appsdir .
+.TP
+.BI pkg/ name /{meta,run}
+Per-package metadata and
+.B !Run
+launcher script.
+.SH SOURCE
+.B /appl/cmd/storefs.b
+.br
+.B /appl/wm/store.b
+.SH SEE ALSO
+.IR registry (4)

@@ -7,6 +7,7 @@ include "bufio.m";
 include "daytime.m";
 include "smtp.m";
 include "env.m";
+include "arg.m";
 
 sprint, fprint : import sys;
 
@@ -27,13 +28,43 @@ init(nil : ref Draw->Context, args : list of string) {
 	from : string;
 	tos, cc : list of string = nil;
 
-  	sys = load Sys Sys->PATH;
+	sys = load Sys Sys->PATH;
 	smtp := load Smtp Smtp->PATH;
   	if (smtp == nil)
     		error(sprint("cannot load %s", Smtp->PATH), 1);
 	daytime := load Daytime Daytime->PATH;
 	if (daytime == nil)
 		error(sprint("cannot load %s", Daytime->PATH), 1);
+	arg := load Arg Arg->PATH;
+	env := load Env Env->PATH;
+
+	server := "";
+	host := "";
+	user := "";
+	pass := "";
+	tlsmode := Smtp->TLS_NONE;
+	if (env != nil) {
+		if ((v := env->getenv("smtpserver")) != nil) server = v;
+		if ((v = env->getenv("smtpuser")) != nil) user = v;
+		if ((v = env->getenv("smtppass")) != nil) pass = v;
+	}
+
+	if (arg != nil) {
+		arg->init(args);
+		arg->setusage("sendmail [-t|-S] [-s server] [-h host] [-u user] [-p pass] [-f from] [to...]");
+		while ((o := arg->opt()) != 0)
+			case o {
+			't' =>	tlsmode = Smtp->TLS_STARTTLS;
+			'S' =>	tlsmode = Smtp->TLS_IMPLICIT;
+			's' =>	server = arg->earg();
+			'h' =>	host = arg->earg();
+			'u' =>	user = arg->earg();
+			'p' =>	pass = arg->earg();
+			'f' =>	from = arg->earg();
+			* =>	arg->usage();
+			}
+		args = "sendmail" :: arg->argv();
+	}
 	msgl := readin();
 	for (ml := msgl; ml != nil; ml = tl ml) {
 		msg := hd ml;
@@ -67,7 +98,12 @@ init(nil : ref Draw->Context, args : list of string) {
 	from = adddom(from);
 	if (tos == nil)
 		tos = tl args;
-	(ok, err) := smtp->open(nil);
+	ok: int;
+	err: string;
+	if (tlsmode != Smtp->TLS_NONE || server != "" || user != "")
+		(ok, err) = smtp->open_tls(server, host, tlsmode, user, pass);
+	else
+		(ok, err) = smtp->open(nil);
   	if (ok < 0) {
 		smtp->close();
     		error(sprint("smtp open failed: %s", err), 1);
