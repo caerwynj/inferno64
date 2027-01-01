@@ -133,6 +133,8 @@ enum
 	MacFRAM,
 	MacMFRA,
 	MacRELQ,
+	MacNIL,
+	MacBOUNDS,
 	NMACRO
 };
 
@@ -152,11 +154,14 @@ enum
 #define STW(Rn, Rd, O)		*code++ = (3<<30)|(7<<27)|(1<<24)|(IMM(O)<<10)|\
 					  (Rn<<5)|(Rd)
 
-//32 bit Load Quad for Runes
+//32 bit Load/Store Word (also used for Runes and 32-bit int fields)
 #define LDQ(Rn, Rd, O)		*code++ = (2<<30)|(7<<27)|(1<<24)|(1<<22)|(IMM(O)<<10)|\
 					   (Rn<<5)|(Rd)
 #define STQ(Rn, Rd, O)		*code++ = (2<<30)|(7<<27)|(1<<24)|(IMM(O)<<10)|\
 					  (Rn<<5)|(Rd)
+//32 bit sign-extending load (LDRSW Xt, [Xn, #O*4])
+#define LDSW(Rn, Rd, O)		*code++ = (2<<30)|(7<<27)|(1<<24)|(2<<22)|(IMM(O)<<10)|\
+					   (Rn<<5)|(Rd)
 
 #define LDB(Rn, Rd, O)		*code++ = (7<<27)|(1<<24)|(1<<22)|\
 					   (IMM(O)<<10)|(Rn<<5)|(Rd)
@@ -165,18 +170,22 @@ enum
 
 #define LDRW(Rn, Rt, Rm)	*code++ = (3<<30)|(7<<27)|(3<<21)|\
 					  (Rm<<16)|(3<<13)|(1<<11)|(Rn<<5)|Rt
+#define LDRWS(Rn, Rt, Rm)	*code++ = (3<<30)|(7<<27)|(3<<21)|\
+					  (Rm<<16)|(3<<13)|(1<<12)|(1<<11)|(Rn<<5)|Rt
 #define STRW(Rn, Rt, Rm)	*code++ = (3<<30)|(7<<27)|(1<<21)|\
-					  (Rm<<16)|(1<<11)|(Rn<<5)|Rt
+					  (Rm<<16)|(3<<13)|(1<<11)|(Rn<<5)|Rt
 #define LDRB(Rn, Rt, Rm)	*code++ = (7<<27)|(1<<22)|(1<<21)|\
 					  (Rm<<16)|(3<<13)|(1<<11)|(Rn<<5)|Rt
 #define STRB(Rn, Rt, Rm)	*code++ = (7<<27)|(1<<21)|\
 					  (Rm<<16)|(3<<13)|(1<<11)|(Rn<<5)|Rt
 
-// Load 32 bit for Runes
+// Load/Store 32 bit for Runes (LDRQS scales index by 4 via LSL #2)
 #define LDRQ(Rn, Rt, Rm)	*code++ = (2<<30)|(7<<27)|(3<<21)|\
 					  (Rm<<16)|(3<<13)|(1<<11)|(Rn<<5)|Rt
+#define LDRQS(Rn, Rt, Rm)	*code++ = (2<<30)|(7<<27)|(3<<21)|\
+					  (Rm<<16)|(3<<13)|(1<<12)|(1<<11)|(Rn<<5)|Rt
 #define STRQ(Rn, Rt, Rm)	*code++ = (2<<30)|(7<<27)|(1<<21)|\
-					  (Rm<<16)|(1<<11)|(Rn<<5)|Rt
+					  (Rm<<16)|(3<<13)|(1<<11)|(Rn<<5)|Rt
 
 #define LDUW(Rn, Rd, O)		*code++ = (3<<30)|(7<<27)|(1<<22)|(IMM9(O)<<12)|\
 					   (Rn<<5)|(Rd)
@@ -190,6 +199,10 @@ enum
 #define LDWP(Rn, Rd, O)		*code++ = (3<<30)|(7<<27)|(1<<22)|(IMM9(O)<<12)|(1<<10)|\
 					   (Rn<<5)|(Rd)
 #define STWP(Rn, Rd, O)		*code++ = (3<<30)|(7<<27)|(IMM9(O)<<12)|(1<<10)|\
+					  (Rn<<5)|(Rd)
+#define LDQP(Rn, Rd, O)		*code++ = (2<<30)|(7<<27)|(1<<22)|(IMM9(O)<<12)|(1<<10)|\
+					   (Rn<<5)|(Rd)
+#define STQP(Rn, Rd, O)		*code++ = (2<<30)|(7<<27)|(IMM9(O)<<12)|(1<<10)|\
 					  (Rn<<5)|(Rd)
 #define LDBP(Rn, Rd, O)		*code++ = (7<<27)|(1<<22)|(IMM9(O)<<12)|(1<<10)|\
 					   (Rn<<5)|(Rd)
@@ -283,11 +296,11 @@ enum
 
 /* assumes H==-1 */
 #define CMPH(r)		CMNI(r, 0, 1)
-#define NOTNIL(r)	(CMPH((r)), CCALL(EQ, (ulong)nullity))
+#define NOTNIL(r)	(CMPH((r)), CALLMAC(EQ, MacNIL))
 
 /* array bounds checking */
-#define BCK(r, rb)	(CMP(rb, 0, 0, r), CCALL(LS, (ulong)bounds))
-#define BCKI(i, rb)	(CMPI(rb, 0, i), CCALL(LS, (ulong)bounds))
+#define BCK(r, rb)	(CMP(rb, 0, 0, r), CALLMAC(LS, MacBOUNDS))
+#define BCKI(i, rb)	(CMPI(rb, 0, i), CALLMAC(LS, MacBOUNDS))
 
 static	uint*	code;
 static	uint*	base;
@@ -309,6 +322,8 @@ static	void	macmcal(void);
 static	void	macfram(void);
 static	void	macmfra(void);
 static	void	macrelq(void);
+static	void	macnil(void);
+static	void	macbounds(void);
 static	void movmem(Inst*);
 static	void mid(Inst*, int, int);
 extern	void	das(uint*, int);
@@ -329,7 +344,9 @@ struct
 	MacMCAL,	macmcal,	"MCAL",	/* mcall bottom half */
 	MacFRAM,	macfram,	"FRAM",	/* frame instruction */
 	MacMFRA,	macmfra,	"MFRA",	/* punt mframe because t->initialize==0 */
-	MacRELQ,		macrelq,	/* reschedule */
+	MacRELQ,	macrelq,	"RELQ",	/* reschedule */
+	MacNIL,		macnil,		"NIL",	/* nil reference trap */
+	MacBOUNDS,	macbounds,	"BOUNDS", /* array bounds trap */
 };
 
 typedef struct Const Const;
@@ -445,7 +462,7 @@ flushcon(int genbr)
 	if(rcon.ptr == 0)
 		return;
 	if(genbr){
-		if(1)print("BR %d(PC)=%8.8p (len=%d)\n", (rcon.ptr*8+4)>>2, code+rcon.ptr+1, rcon.ptr);
+		if(0)print("BR %d(PC)=%8.8p (len=%d)\n", (rcon.ptr*8+4)>>2, code+rcon.ptr+1, rcon.ptr);
 		BRA(AL, (rcon.ptr*8+4)>>2);
 	}
 	c = &rcon.table[0];
@@ -455,10 +472,10 @@ flushcon(int genbr)
 			if(disp >= BITS(21))
 				print("INVALID constant range %lud", disp);
 			if(0)print("data %8.8p %8.8lux (%8.8p, ins=%8.8lux cpc=%8.8p)\n", code, c->o, c->code, *c->code, c->pc);
-			*c->code |= ((disp & 0x3)<<29)|((disp & ~0x3)<<3);
+			*c->code |= ((disp & 0x3)<<29)|((disp & 0x1ffffc)<<3);
 		}
-		*(ulong*)code++ = c->o; // this needs to hold a 64bit address
-		code++;
+		*(ulong*)code = c->o; // 64-bit literal pool entry
+		code += 2;
 		c++;
 	}
 	rcon.ptr = 0;
@@ -565,25 +582,23 @@ mem(int inst, ulong disp, int rm, int r)
 		return;
 	}
 
-	if(disp < BITS(12) || -disp < BITS(12)) {	/* Direct load */
-		if(disp < BITS(12))
-			switch(inst) {
-			case Ldw:
-				disp /= 8;
-				LDW(rm, r, disp);
-				break;
-			case Ldb:
+	{
+		long sdisp = (long)disp;
+		if((inst == Ldw || inst == Stw) && sdisp >= 0 && (sdisp & 7) == 0 && sdisp < (BITS(12) * 8)) {
+			if(inst == Ldw)
+				LDW(rm, r, disp / 8);
+			else
+				STW(rm, r, disp / 8);
+			return;
+		}
+		if((inst == Ldb || inst == Stb) && sdisp >= 0 && sdisp < BITS(12)) {
+			if(inst == Ldb)
 				LDB(rm, r, disp);
-				break;
-			case Stw:
-				disp /= 8;
-				STW(rm, r, disp);
-				break;
-			case Stb:
+			else
 				STB(rm, r, disp);
-				break;
-			}
-		else {
+			return;
+		}
+		if(sdisp >= -256 && sdisp <= 255) {
 			switch(inst) {
 			case Ldw:
 				LDUW(rm, r, disp);
@@ -598,8 +613,8 @@ mem(int inst, ulong disp, int rm, int r)
 				STUB(rm, r, disp);
 				break;
 			}
+			return;
 		}
-		return;
 	}
 
 	con(disp, RCON, 1);
@@ -752,10 +767,9 @@ static void
 schedcheck(Inst *i)
 {
 	if(RESCHED && i->d.ins <= i){
-		mem(Ldw, O(REG, IC), RREG, RA0);
+		LDSW(RREG, RA0, O(REG, IC)/4);
 		DPI(Subi, RA0, RA0, 0, 1) | SBIT;
-		mem(Stw, O(REG, IC), RREG, RA0);
-		/* CMPI(AL, RA0, 0, 0, 1); */
+		STQ(RREG, RA0, O(REG, IC)/4);
 		CALLMAC(LE, MacRELQ);
 	}
 }
@@ -1046,7 +1060,7 @@ comcasel(Inst *i)
 	int l;
 	WORD *t, *e;
 
-	t = (WORD*)(mod->origmp+i->d.ind+8);
+	t = (WORD*)(mod->origmp+i->d.ind+2*IBY2WD);
 	l = t[-2];
 	if(pass == 0) {
 		if(l >= 0)
@@ -1078,7 +1092,9 @@ commframe(Inst *i)
 		mem(Ldw, OA(Modlink, links)+i->reg*sizeof(Modl)+O(Modl, frame), RA0, RA3);
 	} else {
 		mid(i, Ldw, RA1);
-		DP(Add, RA0, RA1, (3<<3), RA1);	// assumes sizeof(Modl) == 8
+		con(sizeof(Modl), RCON, 1);
+		MUL(RCON, RA1, RA1);
+		DP(Add, RA0, RA1, 0, RA1);
 		mem(Ldw, OA(Modlink, links)+O(Modl, frame), RA1, RA3);
 	}
 
@@ -1119,7 +1135,9 @@ commcall(Inst *i)
 		mem(Ldw, OA(Modlink, links)+i->reg*sizeof(Modl)+O(Modl, u.pc), RA3, RA0);
 	} else {
 		mid(i, Ldw, RA1);
-		DP(Add, RA3, RA1, (3<<3), RA1);	// assumes sizeof(Modl) == 8
+		con(sizeof(Modl), RCON, 1);
+		MUL(RCON, RA1, RA1);
+		DP(Add, RA3, RA1, 0, RA1);
 		mem(Ldw, OA(Modlink, links)+O(Modl, u.pc), RA1, RA0);
 	}
 	PATCH(mlnil);
@@ -1147,20 +1165,16 @@ larith(Inst *i, int op, int opc)
 static void
 movloop(Inst *i, int s)
 {
-	int b;
-
-	b = (s==1);
 	opwst(i, Lea, RA2);
-	/* TODO
-	LDxP(RA1, RA0, s, b);
-	STxP(RA2, RA0, s, b);
-	*/
-	if(b) {
-		LDBP(RA1, RA0, s);
-		STBP(RA2, RA0, s);
-	}else{
-		LDWP(RA1, RA0, s);
-		STWP(RA2, RA0, s);
+	if(s == 1) {
+		LDBP(RA1, RA0, 1);
+		STBP(RA2, RA0, 1);
+	} else if(s == 4) {
+		LDQP(RA1, RA0, 4);
+		STQP(RA2, RA0, 4);
+	} else {
+		LDWP(RA1, RA0, 8);
+		STWP(RA2, RA0, 8);
 	}
 	DPI(Subi, RA3, RA3, 0, 1) | SBIT;
 	BRA(NE, -3);
@@ -1185,22 +1199,19 @@ movmem(Inst *i)
 	case 0:
 		break;
 	case 4:
-		LDW(RA1, RA2, 0);
-		opwst(i, Stw, RA2);
+		opwst(i, Lea, RA2);
+		LDQ(RA1, RA0, 0);
+		STQ(RA2, RA0, 0);
 		break;
 	case 8:
 		LDW(RA1, RA2, 0);
 		opwst(i, Stw, RA2);
-		/*
-		opwst(i, Lea, RA3);
-		LDW(RA1, RA1, 4);   // TODO
-		STW(RA3, RA2, 0);
-		STW(RA3, RA1, 4);   // TODO
-		*/
 		break;
 	default:
-		// could use ldm/stm loop...
-		if((i->reg&3) == 0) {
+		if((i->reg&7) == 0) {
+			con(i->reg>>3, RA3, 1);
+			movloop(i, 8);
+		} else if((i->reg&3) == 0) {
 			con(i->reg>>2, RA3, 1);
 			movloop(i, 4);
 		} else {
@@ -1225,7 +1236,7 @@ comgoto(Inst *i)
 
 	opwld(i, Ldw, RA1);
 	opwst(i, Lea, RA0);
-	LDRW(RA0, R15, RA1);
+	LDRWS(RA0, R15, RA1);
 	BR(R15);
 	flushcon(0);
 
@@ -1326,6 +1337,7 @@ comp(Inst *i)
 	case IHEADB:
 	case IHEADW:
 	case IHEADL:
+	case IHEADF:
 	case IINSC:
 	case ICVTAC:
 	case ICVTCW:
@@ -1503,6 +1515,10 @@ comp(Inst *i)
 			schedcheck(i);
 		BRADIS(AL, i->d.ins-mod->prog);
 		flushcon(0);
+		break;
+	case IMOVPC:
+		con(RELPC(patch[i->s.imm]), RA0, 0);
+		opwst(i, Stw, RA0);
 		break;
 	case IBEQW:
 		cbra(i, EQ);
@@ -1699,15 +1715,15 @@ comp(Inst *i)
 		DPI(Addi, RA1, RA1, 0, O(String,data));
 		CMPI(RA0, 0, 0);
 		if(imm){
-			BRA(LT, 2);
+			BRA(LT, 3);
 			LDB(RA1, RA3, i->reg);
-			BRA(GE, 2);
+			BRA(AL, 2);
 			LDQ(RA1, RA3, (short)i->reg);
 		} else {
-			BRA(LT, 2);
+			BRA(LT, 3);
 			LDRB(RA1, RA3, RA2);
-			BRA(GE, 2);
-			LDRQ(RA1, RA3, RA2);
+			BRA(AL, 2);
+			LDRQS(RA1, RA3, RA2);
 		}
 		opwst(i, Stw, RA3);
 //if(pass){print("%D\n", i); das(s, code-s);}
@@ -1987,13 +2003,13 @@ maccase(void)
 
 	LDW(RCON, RTA, 1);
 	CMP(RA1, 0, 0, RTA);
-	BRA(GE, 2);
+	BRA(GE, 3);
 	DP(Mov, RZR, RA2, 0, RA0);	// v < l[1]? n=n2
 	BRANCH(LT, loop);	// v < l[1]? goto loop
 
 	LDW(RCON, RTA, 2);
 	CMP(RA1, 0, 0, RTA);
-	BRA(GE, 2);
+	BRA(GE, 3);
 	LDW(RCON, R15, 3);	// v >= l[1] && v < l[2] => found; goto l[3]
 	BR(R15);
 
@@ -2014,6 +2030,8 @@ maccase(void)
 static void
 macfrp(void)
 {
+	uint *cp;
+
 	/* destroy the pointer in RA0 */
 	CMPH(RA0);
 	CRETURN(EQ);		// arg == H? => return
@@ -2021,10 +2039,12 @@ macfrp(void)
 	mem(Ldw, O(Heap, ref)-sizeof(Heap), RA0, RA2);
 	DPI(Subi, RA2, RA2, 0, 1) | SBIT;
 
-	BRA(EQ, 3);
+	cp = code;
+	BRA(EQ, 0);
 	mem(Stw, O(Heap, ref)-sizeof(Heap), RA0, RA2);
-	CRETURN(NE);		// --h->ref != 0 => return
+	RETURN;			// --h->ref != 0 => return
 
+	PATCH(cp);
 	mem(Stw, O(REG, FP), RREG, RFP);
 	mem(Stw, O(REG, st), RREG, RLINK);
 	mem(Stw, O(REG, s), RREG, RA0);
@@ -2046,13 +2066,14 @@ maccolr(void)
 	mem(Stw, O(Heap, ref)-sizeof(Heap), RA1, RA0);	// h->ref++
 	con((ulong)&mutator, RA2, 1);
 	mem(Ldw, O(Heap, color)-sizeof(Heap), RA1, RA0);
-	mem(Ldw, 0, RA2, RA2);
+	LDQ(RA2, RA2, 0);				// mutator is 32-bit int
 	CMP(RA0, 0, 0, RA2);
-	CRETURN(EQ);	// return if h->color == mutator
+	CRETURN(EQ);					// return if h->color == mutator
 	con(propagator, RA2, 1);
 	mem(Stw, O(Heap, color)-sizeof(Heap), RA1, RA2);	// h->color = propagator
 	con((ulong)&nprop, RA2, 1);
-	mem(Stw, 0, RA2, RA2);	// nprop = !0
+	con(1, RA0, 1);
+	STQ(RA2, RA0, 0);				// nprop is 32-bit int = 1
 	RETURN;
 	flushcon(0);
 }
@@ -2140,6 +2161,7 @@ macmcal(void)
 	lab2 = code;
 	BRA(NE, 0);	// RA0 != H && m->prog!=0
 
+	PATCH(lab1);
 	mem(Stw, O(REG, st), RREG, RLINK);
 	mem(Stw, O(REG, FP), RREG, RA2);
 	mem(Stw, O(REG, dt), RREG, RA0);
@@ -2151,8 +2173,7 @@ macmcal(void)
 	mem(Ldw, O(REG, MP), RREG, RMP);
 	RETURN;
 
-	PATCH(lab1);				// patch:
-	PATCH(lab2);
+	PATCH(lab2);				// patch:
 	MOV(RA2, RFP);
 	mem(Stw, O(REG, M), RREG, RA3);	// MOVL RA3, R.M
 	mem(Ldw, O(Heap, ref)-sizeof(Heap), RA3, RA1);
@@ -2231,6 +2252,22 @@ macrelq(void)
 	mem(Stw, O(REG,PC),RREG, RLINK);	// R.PC = RLINK
 	mem(Ldw, O(REG, xpc), RREG, RLINK);
 	RETURN;
+}
+
+static void
+macnil(void)
+{
+	mem(Stw, O(REG, PC), RREG, RLINK);
+	mem(Stw, O(REG, FP), RREG, RFP);
+	bl((ulong)nullity);
+}
+
+static void
+macbounds(void)
+{
+	mem(Stw, O(REG, PC), RREG, RLINK);
+	mem(Stw, O(REG, FP), RREG, RFP);
+	bl((ulong)bounds);
 }
 
 void
@@ -2324,12 +2361,12 @@ patchex(Module *m, uint *p)
 	if((h = m->htab) == nil)
 		return;
 	for( ; h->etab != nil; h++){
-		h->pc1 = p[h->pc1];
-		h->pc2 = p[h->pc2];
+		h->pc1 = p[h->pc1] * sizeof(*base);
+		h->pc2 = p[h->pc2] * sizeof(*base);
 		for(e = h->etab; e->s != nil; e++)
-			e->pc = p[e->pc];
+			e->pc = p[e->pc] * sizeof(*base);
 		if(e->pc != -1)
-			e->pc = p[e->pc];
+			e->pc = p[e->pc] * sizeof(*base);
 	}
 }
 
