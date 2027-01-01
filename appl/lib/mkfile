@@ -37,6 +37,7 @@ TARG=\
 	dbsrv.dis\
 	debug.dis\
 	deflate.dis\
+	desim.dis\
 	devpointer.dis\
 	dhcpclient.dis\
 	dhcpserver.dis\

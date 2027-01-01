@@ -57,6 +57,7 @@ TARG=\
 	cpu.dis\
 	crypt.dis\
 	date.dis\
+	desim.dis\
 	granulator.dis\
 	iaf2txt.dis\
 	iaf2wav.dis\

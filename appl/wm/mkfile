@@ -15,6 +15,7 @@ TARG=\
 	bounce.dis\
 	brutus.dis\
 	c4.dis\
+	calab.dis\
 	calendar.dis\
 	clock.dis\
 	coffee.dis\
@@ -29,6 +30,7 @@ TARG=\
 	edit.dis\
 	filename.dis\
 	filer.dis\
+	freecell.dis\
 	gallery.dis\
 	getauthinfo.dis\
 	keyboard.dis\
@@ -47,6 +49,7 @@ TARG=\
 	popi.dis\
 	prof.dis\
 	scope.dis\
+	tiles.dis\
 ##	qt.dis\
 	readmail.dis\
 	remotelogon.dis\
