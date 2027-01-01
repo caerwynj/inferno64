@@ -97,6 +97,7 @@ typedef signed char s8;
  */
 
 extern	char*	strecpy(char*, char*, char*);
+#define	strdup	p9strdup
 extern	char*	strdup(const char*);
 extern	int	cistrncmp(char*, char*, int);
 extern	int	cistrcmp(char*, char*);
