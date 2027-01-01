@@ -5,12 +5,9 @@ fn runtask {
 	check gettar -v >[1=2]
 
 	# run
-	name=`{cat /grid/slave/nodename}
-	debug
-	debug $name
-	debug Starting task...
-	cd /grid/slave/work
-	./count.dis `{cat /grid/slave/work/total}
+	name=`{cat /dev/sysname}
+	debug $name Starting task...
+	./count.dis `{cat total}
 	debug Done
 }
 

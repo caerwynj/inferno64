@@ -43,6 +43,8 @@ Linux/power/bin
 Linux/power/lib
 Linux/spim/bin
 Linux/spim/lib
+grid/master/work
+grid/slave/work
 keydb/countersigned
 keydb/countersigned
 keydb/signed
