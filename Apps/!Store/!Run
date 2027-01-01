@@ -5,7 +5,7 @@ or {ftest -e /mnt/registry/index} {mount -A tcp!127.0.0.1!6675 /mnt/registry}
 or {ftest -e /n/store/catalog} {
 	mkdir -p /n/store
 	addr := `{ndb/regquery resource store | sed 's/ .*//; 1q'}
-	if {~ $addr ''} {
+	if {~ $#addr 0} {
 		storefs -m /n/store
 	} {
 		mount -A $addr /n/store
