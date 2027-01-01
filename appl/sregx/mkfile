@@ -1,0 +1,27 @@
+<../../mkconfig
+
+TARG=\
+	regx.dis\
+	edit.dis\
+	ecmd.dis\
+	xp.dis\
+
+MODULES=\
+	regx.m\
+	edit.m\
+	ecmd.m\
+
+SYSMODULES=\
+	bufio.m\
+	draw.m\
+	sh.m\
+	sys.m\
+
+DISBIN=$ROOT/dis/sregx
+
+<$ROOT/mkfiles/mkdis
+
+install:V:	$BINTARG $ROOT/dis/xp.dis
+
+$ROOT/dis/xp.dis:	xp.dis
+	rm -f $target && cp xp.dis $target

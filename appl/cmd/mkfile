@@ -22,6 +22,7 @@ DIRS=\
 	spki\
 	ssh\
 	usb\
+	venti\
 	zip\
 
 TARG=\
@@ -34,6 +35,7 @@ TARG=\
 	ar.dis\
 	archfs.dis\
 	auplay.dis\
+	automnt.dis\
 	auhdr.dis\
 	basename.dis\
 	bind.dis\
@@ -58,9 +60,14 @@ TARG=\
 	granulator.dis\
 	iaf2txt.dis\
 	iaf2wav.dis\
+	jq.dis\
 	ltags.dis\
 	markov.dis\
+	rssfs.dis\
 	txt2iaf.dis\
+	vacsrv.dis\
+	vcache.dis\
+	ventisrv.dis\
 	wavloop.dis\
 	wavplay.dis\
 	wikifs.dis\

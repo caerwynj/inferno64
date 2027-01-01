@@ -23,6 +23,7 @@ TARG=\
 	auth.dis\
 	auth9.dis\
 	bloomfilter.dis\
+	btree.dis\
 	bufio.dis\
 	cfg.dis\
 	cfgfile.dis\
@@ -45,8 +46,10 @@ TARG=\
 	dis.dis\
 	diskblocks.dis\
 	dsp.dis\
+	duct.dis\
 	fft.dis\
 	menuhit.dis\
+	yaml.dis\
 	disks.dis\
 	dividers.dis\
 	env.dis\

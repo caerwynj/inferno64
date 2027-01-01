@@ -29,6 +29,7 @@ TARG=\
 	edit.dis\
 	filename.dis\
 	filer.dis\
+	gallery.dis\
 	getauthinfo.dis\
 	keyboard.dis\
 	lens.dis\
@@ -43,6 +44,7 @@ TARG=\
 	pen.dis\
 	pinboard.dis\
 	polyhedra.dis\
+	popi.dis\
 	prof.dis\
 	scope.dis\
 ##	qt.dis\
