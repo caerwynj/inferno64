@@ -321,10 +321,13 @@ load_topics(top: ref Tk->Toplevel)
 	tot := query_int("SELECT count(*) FROM notes");
 	nroot := query_int("SELECT count(*) FROM notes WHERE folder = ''");
 	nwl := query_int("SELECT count(DISTINCT src_id) FROM wikilinks");
+	npr := query_int("SELECT count(DISTINCT note_id) FROM note_props");
 
 	add_topic(top, "__root__", sprint("Root Notes (%d)", nroot));
 	add_topic(top, "__all__", sprint("All Notes (%d)", tot));
 	add_topic(top, "__links__", sprint("Wikilinked (%d)", nwl));
+	if (npr > 0)
+		add_topic(top, "__props__", sprint("YAML Props (%d)", npr));
 
 	(st, rc) := sqlite->prepare(db, "SELECT slug, primary_notes FROM v_topic_summary ORDER BY primary_notes DESC, slug");
 	if (rc == Sqlite->OK && st != nil) {
@@ -369,6 +372,11 @@ load_notes_for_topic(top: ref Tk->Toplevel, slug: string)
 			"JOIN wikilinks w ON w.src_id=n.id " +
 			"LEFT JOIN note_topics nt ON nt.note_id=n.id AND nt.is_primary=1 " +
 			"ORDER BY n.title LIMIT %d", MAX_NOTES_SHOWN);
+	} else if (slug == "__props__") {
+		q = sprint("SELECT DISTINCT n.id, n.title, COALESCE(nt.subtopic,''), n.folder FROM notes n " +
+			"JOIN note_props p ON p.note_id=n.id " +
+			"LEFT JOIN note_topics nt ON nt.note_id=n.id AND nt.is_primary=1 " +
+			"ORDER BY n.title LIMIT %d", MAX_NOTES_SHOWN);
 	} else {
 		q = sprint("SELECT n.id, n.title, COALESCE(nt.subtopic,''), n.folder FROM notes n " +
 			"JOIN note_topics nt ON nt.note_id=n.id " +
@@ -380,6 +388,37 @@ load_notes_for_topic(top: ref Tk->Toplevel, slug: string)
 
 run_fts_search(top: ref Tk->Toplevel, query: string)
 {
+	# Support Obsidian Dataview property queries: key=val or key~substr
+	opidx := -1;
+	op := 0;
+	for (i := 0; i < len query; i++) {
+		if (query[i] == '=' || query[i] == '~') {
+			opidx = i;
+			op = query[i];
+			break;
+		}
+		if (query[i] == ' ' || query[i] == '\t')
+			break;
+	}
+	if (opidx > 0 && opidx + 1 < len query) {
+		pk := query[:opidx];
+		pv := query[opidx+1:];
+		q: string;
+		if (op == '~')
+			q = sprint("SELECT DISTINCT n.id, n.title, COALESCE(nt.subtopic,''), n.folder " +
+				"FROM note_props p JOIN notes n ON n.id = p.note_id " +
+				"LEFT JOIN note_topics nt ON nt.note_id = n.id AND nt.is_primary = 1 " +
+				"WHERE p.key = %s AND lower(p.val) LIKE lower(%s) ORDER BY n.title LIMIT %d",
+				quote_sql(pk), quote_sql("%" + pv + "%"), MAX_NOTES_SHOWN);
+		else
+			q = sprint("SELECT DISTINCT n.id, n.title, COALESCE(nt.subtopic,''), n.folder " +
+				"FROM note_props p JOIN notes n ON n.id = p.note_id " +
+				"LEFT JOIN note_topics nt ON nt.note_id = n.id AND nt.is_primary = 1 " +
+				"WHERE p.key = %s AND lower(p.val) = lower(%s) ORDER BY n.title LIMIT %d",
+				quote_sql(pk), quote_sql(pv), MAX_NOTES_SHOWN);
+		fill_notes_list(top, q, "prop: " + query);
+		return;
+	}
 	q := sprint("SELECT n.id, n.title, COALESCE(nt.subtopic,''), n.folder " +
 		"FROM notes_fts f JOIN notes n ON n.id = f.rowid " +
 		"LEFT JOIN note_topics nt ON nt.note_id = n.id AND nt.is_primary = 1 " +

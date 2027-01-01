@@ -34,6 +34,7 @@ TARG=\
 	acmeevent.dis\
 	ar.dis\
 	archfs.dis\
+	arch2ttl.dis\
 	auplay.dis\
 	automnt.dis\
 	auhdr.dis\
@@ -56,6 +57,7 @@ TARG=\
 	cp.dis\
 	cpu.dis\
 	crypt.dis\
+	dataview.dis\
 	date.dis\
 	desim.dis\
 	granulator.dis\

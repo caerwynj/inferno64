@@ -24,6 +24,9 @@ include "readdir.m";
 	readdir: Readdir;
 include "sqlite.m";
 	sqlite: Sqlite;
+include "yaml.m";
+	yaml: Yaml;
+	Prop: import yaml;
 
 Mdindex: module {
 	init: fn(ctxt: ref Draw->Context, args: list of string);
@@ -33,6 +36,7 @@ added := 0;
 updated := 0;
 skipped := 0;
 linkcount := 0;
+propcount := 0;
 errors := 0;
 incremental := 0;
 pathprefix := "";
@@ -215,6 +219,37 @@ index_wikilinks(db: ref Sqlite->Conn, src_id: int, body: string)
 	}
 }
 
+# Extract YAML frontmatter properties into note_props(note_id, key, val)
+index_props(db: ref Sqlite->Conn, nid: int, body: string)
+{
+	(dst, drc) := sqlite->prepare(db, "DELETE FROM note_props WHERE note_id = ?1;");
+	if(drc == Sqlite->OK && dst != nil){
+		sqlite->bind_int(dst, 1, nid);
+		sqlite->step(dst);
+		sqlite->finalize(dst);
+	}
+	if(body == nil || len body < 4)
+		return;
+	(props, nil) := yaml->frontmatter(body);
+	for(pl := props; pl != nil; pl = tl pl){
+		p := hd pl;
+		for(vl := p.vals; vl != nil; vl = tl vl){
+			v := hd vl;
+			if(len v == 0) continue;
+			(ist, irc) := sqlite->prepare(db,
+				"INSERT OR IGNORE INTO note_props(note_id, key, val) VALUES (?1, ?2, ?3);");
+			if(irc == Sqlite->OK && ist != nil){
+				sqlite->bind_int(ist, 1, nid);
+				sqlite->bind_text(ist, 2, p.key);
+				sqlite->bind_text(ist, 3, v);
+				if(sqlite->step(ist) == Sqlite->DONE)
+					propcount++;
+				sqlite->finalize(ist);
+			}
+		}
+	}
+}
+
 lookup_note(db: ref Sqlite->Conn, recpath: string): (int, int, big)
 {
 	(st, rc) := sqlite->prepare(db, "SELECT id, mtime, size FROM notes WHERE path = ?1;");
@@ -321,6 +356,7 @@ walk(db: ref Sqlite->Conn, root: string, rel: string)
 				continue;
 			}
 			index_wikilinks(db, old_id, body);
+			index_props(db, old_id, body);
 			updated++;
 		} else {
 			(st, prc) := sqlite->prepare(db,
@@ -345,8 +381,10 @@ walk(db: ref Sqlite->Conn, root: string, rel: string)
 				continue;
 			}
 			nid := last_insert_id(db);
-			if(nid > 0)
+			if(nid > 0){
 				index_wikilinks(db, nid, body);
+				index_props(db, nid, body);
+			}
 			added++;
 		}
 	}
@@ -379,9 +417,11 @@ rebuild_wikilinks(db: ref Sqlite->Conn)
 	}
 	sqlite->finalize(st);
 
-	for(i := 0; i < n; i++)
+	for(i := 0; i < n; i++){
 		index_wikilinks(db, ids[i], bodies[i]);
-	sys->print("rebuilt wikilinks across %d notes: %d links\n", n, linkcount);
+		index_props(db, ids[i], bodies[i]);
+	}
+	sys->print("rebuilt wikilinks & YAML props across %d notes: %d links, %d props\n", n, linkcount, propcount);
 }
 
 ensure_schema(db: ref Sqlite->Conn)
@@ -436,6 +476,15 @@ ensure_schema(db: ref Sqlite->Conn)
 		"  PRIMARY KEY (src_id, dst_title)" +
 		");");
 	exec(db, "CREATE INDEX IF NOT EXISTS idx_wikilinks_dst ON wikilinks(dst_title);");
+	exec(db,
+		"CREATE TABLE IF NOT EXISTS note_props (" +
+		"  note_id INTEGER NOT NULL," +
+		"  key TEXT NOT NULL," +
+		"  val TEXT NOT NULL," +
+		"  PRIMARY KEY (note_id, key, val)" +
+		");");
+	exec(db, "CREATE INDEX IF NOT EXISTS idx_note_props_kv ON note_props(key, val);");
+	exec(db, "CREATE INDEX IF NOT EXISTS idx_note_props_note ON note_props(note_id);");
 }
 
 init(nil: ref Draw->Context, args: list of string)
@@ -443,8 +492,11 @@ init(nil: ref Draw->Context, args: list of string)
 	sys = load Sys Sys->PATH;
 	readdir = load Readdir Readdir->PATH;
 	sqlite = load Sqlite Sqlite->PATH;
+	yaml = load Yaml Yaml->PATH;
+	if(yaml != nil)
+		yaml->init();
 
-	if(readdir == nil || sqlite == nil){
+	if(readdir == nil || sqlite == nil || yaml == nil){
 		sys->fprint(sys->fildes(2), "mdindex: failed to load modules: %r\n");
 		raise "fail:load";
 	}
