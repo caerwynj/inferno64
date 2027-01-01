@@ -21,15 +21,15 @@ SYSMODULES=\
 	arg.m\
 	bufio.m\
 	draw.m\
+	sat.m\
 	string.m\
 	sys.m\
+	trie.m\
 	wmclient.m\
-
-MODULES=\
 	xc.m\
 	xcc.m\
-	trie.m\
-	sat.m\
+
+MODULES=\
 
 DISBIN=$ROOT/dis/taocp
 

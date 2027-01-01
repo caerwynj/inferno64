@@ -17,19 +17,19 @@ TARG=\
 
 SYSMODULES=\
 	arg.m\
+	basic.m\
 	bufio.m\
 	draw.m\
+	graph.m\
+	graphalgo.m\
+	io.m\
 	math.m\
+	save.m\
 	sqlite.m\
 	string.m\
 	sys.m\
 
 MODULES=\
-	graph.m\
-	basic.m\
-	io.m\
-	save.m\
-	graphalgo.m\
 
 DISBIN=$ROOT/dis/graph
 

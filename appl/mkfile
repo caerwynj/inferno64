@@ -1,19 +1,25 @@
 <../mkconfig
 
 DIRS=\
+	lib\
 	acme\
 #	alphabet\
+	audio\
 	charon\
 	cmd\
 #	collab\
 #	demo\
 	ebook\
+	graph\
 	grid\
-	lib\
 	math\
+	ml\
 #	mux\
+	sparql\
 	spree\
+	sregx\
 	svc\
+	taocp\
 	tiny\
 	wm\
 

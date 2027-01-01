@@ -110,11 +110,11 @@ init(ctxt: ref Draw->Context, nil: list of string)
 		tk->cmd(top, tkcfg[i]);
 
 	img = display.newimage(Rect((0, 0), (CW, CH)), Draw->RGB24, 0, Draw->White);
-	cbg = display.color(int 16r10141aff);
-	cfg = display.color(int 16r66e0a0ff);
-	cfire = display.color(int 16r44aaffff);
-	crefr = display.color(int 16rff8844ff);
-	cant = display.color(int 16rff3355ff);
+	cbg = display.rgb(16r10, 16r14, 16r1a);
+	cfg = display.rgb(16r66, 16re0, 16ra0);
+	cfire = display.rgb(16r44, 16raa, 16rff);
+	crefr = display.rgb(16rff, 16r88, 16r44);
+	cant = display.rgb(16rff, 16r33, 16r55);
 
 	row1d = array[CW] of int;
 	grid = array[GW * GH] of int;

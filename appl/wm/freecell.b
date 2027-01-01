@@ -22,8 +22,18 @@ FreeCell: module {
 	init: fn(ctxt: ref Draw->Context, args: list of string);
 };
 
-SUITS := array[] of { "C", "D", "H", "S" };
+SUITS := array[] of { "♣", "♦", "♥", "♠" };
+SUITTXT := array[] of { "C", "D", "H", "S" };
 RANKS := array[] of { "", "A", "2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K" };
+
+CARDW: con 71;
+CARDH: con 96;
+COLW: con 78;
+MARGIN: con 14;
+TOPY: con 12;
+CASCY: con 122;
+
+hasimg: array of int;
 
 # Card encoding: suit (0..3: C,D,H,S) + 4*(rank-1) where rank=1..13; -1 = empty
 freecells: array of int;	# 4
@@ -47,7 +57,7 @@ tkcfg := array[] of {
 	"button .top.auto -text {Auto Foundation} -command {send cmd auto}",
 	"pack .top.dl .top.de .top.go .top.nxt .top.auto -side left -padx 2 -pady 2",
 
-	"canvas .c -width 580 -height 420 -bg #1b5e20",
+	"canvas .c -width 652 -height 540 -bg #1b5e20",
 	"label .st -text {FreeCell Deal #1 — Click a card, then click destination} -anchor w -bd 1 -relief sunken",
 
 	"pack .top -fill x",
@@ -70,6 +80,12 @@ init(ctxt: ref Draw->Context, nil: list of string)
 	tk->namechan(top, cmdch, "cmd");
 	for(i := 0; i < len tkcfg; i++)
 		tk->cmd(top, tkcfg[i]);
+	hasimg = array[52] of { * => 0 };
+	for(i = 0; i < 52; i++) {
+		r := tk->cmd(top, sprint("image create bitmap c%d -file @/icons/cards/c%d.bit", i, i));
+		if(len r == 0 || r[0] != '!')
+			hasimg[i] = 1;
+	}
 	tk->cmd(top, "bind .c <ButtonRelease-1> {send cmd click %x %y}");
 
 	tkclient->onscreen(top, nil);
@@ -117,7 +133,7 @@ init(ctxt: ref Draw->Context, nil: list of string)
 card_suit(c: int): int { return c & 3; }
 card_rank(c: int): int { return (c >> 2) + 1; }
 card_red(c: int): int { s := c & 3; return s == 1 || s == 2; }
-card_str(c: int): string { return RANKS[card_rank(c)] + SUITS[card_suit(c)]; }
+card_str(c: int): string { return RANKS[card_rank(c)] + SUITTXT[card_suit(c)]; }
 
 # Standard Microsoft FreeCell LCG deal
 start_deal(top: ref Toplevel, seed: int)
@@ -153,9 +169,10 @@ start_deal(top: ref Toplevel, seed: int)
 
 handle_click(top: ref Toplevel, x, y: int)
 {
-	# Top row: y in [10..78] -> 0..3 freecells, 4..7 foundations
-	if(y >= 10 && y <= 82) {
-		slot := (x - 16) / 68;
+	# Top row: y in [TOPY..TOPY+CARDH] -> 0..3 freecells, 4..7 foundations
+	if(y >= TOPY && y <= TOPY + CARDH + 4) {
+		if(x < MARGIN) return;
+		slot := (x - MARGIN) / COLW;
 		if(slot < 0 || slot > 7) return;
 		if(slot < 4) {
 			# Free cell
@@ -199,9 +216,10 @@ handle_click(top: ref Toplevel, x, y: int)
 		return;
 	}
 
-	# Cascade row: y >= 96
-	if(y >= 96) {
-		col := (x - 16) / 68;
+	# Cascade row: y >= CASCY
+	if(y >= CASCY - 4) {
+		if(x < MARGIN) return;
+		col := (x - MARGIN) / COLW;
 		if(col < 0 || col > 7) return;
 		if(selkind < 0) {
 			if(clen[col] > 0) {
@@ -309,18 +327,25 @@ check_win(top: ref Toplevel, lastc: int)
 
 draw_card(top: ref Toplevel, x, y, card, selected: int)
 {
+	if(card >= 0 && card < 52 && hasimg[card]) {
+		tk->cmd(top, sprint(".c create image %d %d -image c%d -anchor nw", x, y, card));
+		if(selected)
+			tk->cmd(top, sprint(".c create rectangle %d %d %d %d -outline #ffd600 -width 3",
+				x-1, y-1, x+CARDW+1, y+CARDH+1));
+		return;
+	}
 	outline := "#222222";
 	width := 1;
 	if(selected) { outline = "#ffd600"; width = 3; }
 	tk->cmd(top, sprint(".c create rectangle %d %d %d %d -fill #ffffff -outline %s -width %d",
-		x, y, x+58, y+68, outline, width));
+		x, y, x+CARDW, y+CARDH, outline, width));
 	fg := "#111111";
 	if(card_red(card)) fg = "#cc1122";
 	lbl := card_str(card);
 	tk->cmd(top, sprint(".c create text %d %d -text %s -fill %s -anchor nw",
 		x+5, y+4, tk->quote(lbl), fg));
 	tk->cmd(top, sprint(".c create text %d %d -text %s -fill %s -anchor center",
-		x+29, y+38, tk->quote(lbl), fg));
+		x+CARDW/2, y+CARDH/2, tk->quote(lbl), fg));
 }
 
 redraw(top: ref Toplevel, status: string)
@@ -328,34 +353,45 @@ redraw(top: ref Toplevel, status: string)
 	tk->cmd(top, ".c delete all");
 	# Free cells (0..3)
 	for(i := 0; i < 4; i++) {
-		x := 16 + i * 68;
+		x := MARGIN + i * COLW;
 		if(freecells[i] >= 0)
-			draw_card(top, x, 12, freecells[i], selkind == 0 && selidx == i);
+			draw_card(top, x, TOPY, freecells[i], selkind == 0 && selidx == i);
 		else {
-			tk->cmd(top, sprint(".c create rectangle %d 12 %d 80 -fill #144a18 -outline #66aa66", x, x+58));
-			tk->cmd(top, sprint(".c create text %d 46 -text FREE -fill #88cc88", x+29));
+			tk->cmd(top, sprint(".c create rectangle %d %d %d %d -fill #144a18 -outline #66aa66",
+				x, TOPY, x+CARDW, TOPY+CARDH));
+			tk->cmd(top, sprint(".c create text %d %d -text FREE -fill #88cc88",
+				x+CARDW/2, TOPY+CARDH/2));
 		}
 	}
 	# Foundations (4..7)
 	for(i = 0; i < 4; i++) {
-		x := 16 + (i + 4) * 68;
+		x := MARGIN + (i + 4) * COLW;
 		if(foundations[i] > 0) {
 			c := ((foundations[i] - 1) << 2) | i;
-			draw_card(top, x, 12, c, 0);
+			draw_card(top, x, TOPY, c, 0);
 		} else {
-			tk->cmd(top, sprint(".c create rectangle %d 12 %d 80 -fill #144a18 -outline #aadd88", x, x+58));
-			tk->cmd(top, sprint(".c create text %d 46 -text %s -fill #cceecc", x+29, SUITS[i]));
+			tk->cmd(top, sprint(".c create rectangle %d %d %d %d -fill #144a18 -outline #aadd88",
+				x, TOPY, x+CARDW, TOPY+CARDH));
+			sfg := "#cceecc";
+			if(i == 1 || i == 2) sfg = "#ffaaaa";
+			tk->cmd(top, sprint(".c create text %d %d -text %s -fill %s -font /fonts/pelm/unicode.9.font",
+				x+CARDW/2, TOPY+CARDH/2, tk->quote(SUITS[i]), sfg));
 		}
 	}
 	# Cascades (0..7)
 	for(col := 0; col < 8; col++) {
-		x := 16 + col * 68;
+		x := MARGIN + col * COLW;
 		if(clen[col] == 0) {
-			tk->cmd(top, sprint(".c create rectangle %d 98 %d 166 -fill #144a18 -outline #448844", x, x+58));
+			tk->cmd(top, sprint(".c create rectangle %d %d %d %d -fill #144a18 -outline #448844",
+				x, CASCY, x+CARDW, CASCY+CARDH));
 			continue;
 		}
+		dy := 24;
+		if(clen[col] > 12)
+			dy = (520 - CASCY - CARDH) / (clen[col] - 1);
+		if(dy < 14) dy = 14;
 		for(r := 0; r < clen[col]; r++) {
-			y := 98 + r * 22;
+			y := CASCY + r * dy;
 			is_sel := (selkind == 1 && selidx == col && r == clen[col] - 1);
 			draw_card(top, x, y, cascades[col][r], is_sel);
 		}

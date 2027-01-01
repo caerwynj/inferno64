@@ -118,9 +118,9 @@ draw_board()
 				c := qsol[r];
 				cx := ox + c * SQ + SQ / 2;
 				cy := oy + r * SQ + SQ / 2;
-				cmd(top, sprint(".c create oval %d %d %d %d -fill #1d3557 -outline #f1faee -width 2",
-					cx - 14, cy - 14, cx + 14, cy + 14));
-				cmd(top, sprint(".c create text %d %d -text {Q} -fill #f1faee -font /fonts/lucidasans/boldlatin1.13.font", cx, cy));
+				cmd(top, sprint(".c create oval %d %d %d %d -fill #f8f4e3 -outline #1d3557 -width 2",
+					cx - 16, cy - 16, cx + 16, cy + 16));
+				cmd(top, sprint(".c create text %d %d -text {♛} -fill #1d3557 -font /fonts/pelm/unicode.9.font", cx, cy));
 			}
 			cmd(top, ".status configure -text {8-Queens Exact Cover Solution (XCC)}");
 		} else {
@@ -138,8 +138,13 @@ draw_board()
 			for(s := 1; s < kstep; s++)
 				cmd(top, sprint(".c create line %d %d %d %d -fill #c1121f -width 2",
 					px[s], py[s], px[s+1], py[s+1]));
-			for(s = 1; s <= kstep; s++)
+			for(s = 1; s < kstep; s++)
 				cmd(top, sprint(".c create text %d %d -text {%d} -fill #111111 -font /fonts/lucidasans/boldlatin1.8.font", px[s], py[s], s));
+			if(kstep >= 1 && kstep <= 64) {
+				cmd(top, sprint(".c create oval %d %d %d %d -fill #f8f4e3 -outline #c1121f -width 2",
+					px[kstep] - 15, py[kstep] - 15, px[kstep] + 15, py[kstep] + 15));
+				cmd(top, sprint(".c create text %d %d -text {♞} -fill #c1121f -font /fonts/pelm/unicode.9.font", px[kstep], py[kstep]));
+			}
 			cmd(top, sprint(".status configure -text {Knight's Tour 8x8 - Step %d / 64}", kstep));
 		}
 	} else {

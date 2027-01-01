@@ -4,6 +4,7 @@ DIRS=\
 	auth\
 	auxi\
 	avr\
+	dbm\
 	dict\
 	disk\
 	fs\
@@ -17,10 +18,8 @@ DIRS=\
 	mpc\
 	ndb\
 	owen\
-	scheduler\
 	sh\
 	spki\
-	ssh\
 	usb\
 	venti\
 	zip\
@@ -32,6 +31,7 @@ TARG=\
 	9win.dis\
 	B.dis\
 	acmeevent.dis\
+	agent.dis\
 	ar.dis\
 	archfs.dis\
 	arch2ttl.dis\
@@ -49,6 +49,8 @@ TARG=\
 	cddb.dis\
 	chgrp.dis\
 	chmod.dis\
+	claw.dis\
+	clawfs.dis\
 	cleanname.dis\
 	cmp.dis\
 	comm.dis\
@@ -104,13 +106,18 @@ TARG=\
 	gunzip.dis\
 	gzip.dis\
 	hd.dis\
+	hget.dis\
 	idea.dis\
 	import.dis\
 	iostats.dis\
+	ircfs.dis\
 	itest.dis\
 	itreplay.dis\
+	kgfs.dis\
 	kill.dis\
+	lfmt.dis\
 	listen.dis\
+	llmfs.dis\
 	lockfs.dis\
 	logfile.dis\
 	look.dis\
@@ -119,9 +126,11 @@ TARG=\
 	m4.dis\
 	man2html.dis\
 	man2txt.dis\
+	manindex.dis\
 	mc.dis\
 	md5sum.dis\
 	mdb.dis\
+	mdindex.dis\
 	memfs.dis\
 	metamorph.dis\
 	mkdir.dis\
@@ -130,6 +139,7 @@ TARG=\
 	mouse.dis\
 	mprof.dis\
 	mv.dis\
+	neovu.dis\
 	netkey.dis\
 	netstat.dis\
 	newer.dis\
@@ -151,20 +161,30 @@ TARG=\
 	rcmd.dis\
 	rdp.dis\
 	read.dis\
+	regwatch.dis\
 	rioimport.dis\
 	rm.dis\
 	runas.dis\
+	screenshot.dis\
 	sed.dis\
 	sendmail.dis\
+	sensecollect.dis\
+	sensorfs.dis\
 	seq.dis\
+	sftpfs.dis\
 	sha1sum.dis\
 	sleep.dis\
 	sort.dis\
+	sql.dis\
 	src.dis\
+	ssh.dis\
+	sshpubkey.dis\
 	stack.dis\
 	stackv.dis\
+	storefs.dis\
 	stream.dis\
 	strings.dis\
+	sttfs.dis\
 	styxchat.dis\
 	styxmon.dis\
 	styxlisten.dis\
@@ -189,6 +209,7 @@ TARG=\
 	trfs.dis\
 	tsort.dis\
 	ttffs.dis\
+	ttsfs.dis\
 	unicode.dis\
 	units.dis\
 	uniq.dis\
@@ -199,6 +220,7 @@ TARG=\
 	vacget.dis\
 	vacput.dis\
 	vixenplumb.dis\
+	voice.dis\
 	wav2iaf.dis\
 	wc.dis\
 	webgrab.dis\

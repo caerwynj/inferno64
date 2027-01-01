@@ -6,6 +6,7 @@ TARG=\
 	archives.dis\
 	attributes.dis\
 	bundle.dis\
+	desim_gen.dis\
 	farm.dis\
 	file2rec.dis\
 	goldgen.dis\

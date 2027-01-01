@@ -17,6 +17,7 @@ TARG=\
 	c4.dis\
 	calab.dis\
 	calendar.dis\
+	claw.dis\
 	clock.dis\
 	coffee.dis\
 	collide.dis\
@@ -35,6 +36,8 @@ TARG=\
 	freecell.dis\
 	gallery.dis\
 	getauthinfo.dis\
+	graphview.dis\
+	irc.dis\
 	keyboard.dis\
 	lens.dis\
 	logon.dis\
@@ -45,12 +48,16 @@ TARG=\
 	memory.dis\
 ##	mpeg.dis\
 	mprof.dis\
+	novt.dis\
 	pen.dis\
 	pinboard.dis\
 	polyhedra.dis\
 	popi.dis\
 	prof.dis\
+	puzzleview.dis\
 	scope.dis\
+	sqlite.dis\
+	store.dis\
 	tiles.dis\
 ##	qt.dis\
 	readmail.dis\
@@ -70,9 +77,14 @@ TARG=\
 	task.dis\
 	telnet.dis\
 	tetris.dis\
+	tkcalc.dis\
+	tkpaint.dis\
 	toolbar.dis\
+	torrent.dis\
 	unibrowse.dis\
+	vault.dis\
 	view.dis\
+	vixen.dis\
 	vt.dis\
 	wish.dis\
 	wm.dis\

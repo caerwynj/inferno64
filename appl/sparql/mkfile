@@ -15,17 +15,17 @@ SYSMODULES=\
 	bufio.m\
 	draw.m\
 	hash.m\
+	query.m\
+	reasoner.m\
 	regex.m\
+	sparql11.m\
 	sqlite.m\
 	string.m\
 	sys.m\
+	triplestore.m\
+	turtle.m\
 
 MODULES=\
-	turtle.m\
-	query.m\
-	triplestore.m\
-	sparql11.m\
-	reasoner.m\
 
 DISBIN=$ROOT/dis/sparql
 

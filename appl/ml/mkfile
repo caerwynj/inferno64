@@ -14,17 +14,17 @@ TARG=\
 
 SYSMODULES=\
 	arg.m\
+	autograd.m\
 	bufio.m\
 	draw.m\
 	math.m\
+	ndarray.m\
 	rand.m\
 	sqlite.m\
 	string.m\
 	sys.m\
 
 MODULES=\
-	ndarray.m\
-	autograd.m\
 
 DISBIN=$ROOT/dis/ml
 

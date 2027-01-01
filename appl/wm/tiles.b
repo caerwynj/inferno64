@@ -92,13 +92,13 @@ init(ctxt: ref Draw->Context, nil: list of string)
 		tk->cmd(top, tkcfg[i]);
 
 	img = display.newimage(Rect((0, 0), (CW, CH)), Draw->RGB24, 0, Draw->White);
-	cbg = display.color(int 16r12161eff);
-	cred = display.color(int 16rd9534fff);
-	cblue = display.color(int 16r3a7ca5ff);
-	cedge = display.color(int 16r10141aff);
-	cyel = display.color(int 16rf4c542ff);
-	ccyan = display.color(int 16r50e3c2ff);
-	cwhite = display.color(int 16rf0f4f8ff);
+	cbg = display.rgb(16r12, 16r16, 16r1e);
+	cred = display.rgb(16re0, 16r5a, 16r47);
+	cblue = display.rgb(16r3b, 16r82, 16rb8);
+	cedge = display.rgb(16r0b, 16r0e, 16r14);
+	cyel = display.rgb(16rf4, 16rc5, 16r42);
+	ccyan = display.rgb(16r50, 16re3, 16rc2);
+	cwhite = display.rgb(16rf0, 16rf4, 16rf8);
 
 	tk->putimage(top, ".p", img, nil);
 	tkclient->onscreen(top, nil);
