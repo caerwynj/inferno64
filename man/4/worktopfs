@@ -3,10 +3,23 @@
 worktopfs \- retained-mode projector overlay file system
 .SH SYNOPSIS
 .B worktopfs
+[
+.B -D
+]
+[
+.B -f
+.I font
+]
+[
+.B -r
+.I fps
+]
 .PP
 .B /n/worktop/ctl
 .br
 .B /n/worktop/info
+.br
+.B /n/worktop/img
 .SH DESCRIPTION
 .I Worktopfs
 serves a Styx file system providing a retained-mode 2D graphics canvas
@@ -23,7 +36,7 @@ so remote agents and applications can project visual overlays over the
 network and verify them in a closed loop with
 .IR camfs (4).
 .PP
-The served directory contains two files:
+The served directory contains three files:
 .TP
 .B info
 Read-only
@@ -61,6 +74,21 @@ Malformed commands, unknown keys, invalid numbers, invalid
 colors, or unterminated strings fail the Styx
 .B write
 with a descriptive error string without disturbing the display.
+.TP
+.B img
+Read-write
+.RB ( 0666 ).
+Accepts raw JPEG, PNG, or GIF bytes (up to 16 MB) streamed over Styx
+from any node on the network and commits them atomically on close.
+Subsequent
+.B image
+commands on
+.B ctl
+decode, scale, and render the uploaded bitmap in 24-bit color
+.RB ( RGB24 ).
+Reading
+.B img
+returns the last uploaded image bytes.
 .SH COMMANDS
 The following commands are accepted on
 .BR ctl :
@@ -101,6 +129,18 @@ corner coordinates).
 .BI "text id=" id " x=" n " y=" n " str=\(dq" text "\(dq " "[color=#RRGGBB] [bg=#RRGGBB|none] [font=/fonts/...] [pulse=0|1] [norm=0|1|1000]"
 Draw or update a text label. Default font is
 .BR /fonts/vera/verabd/verabd.20.font .
+.TP
+.BI "image id=" id " " "[x=" n "] [y=" n "] [w=" n "] [h=" n "] [path=" file "|src=upload] [norm=0|1|1000]"
+Decode and display a JPEG, PNG, or GIF image (from the last upload to
+.B img
+by default, or from a local
+.IR path ).
+Aspect ratio is preserved when only
+.B w
+or
+.B h
+is given; if neither is given, images larger than the canvas are scaled
+to fit.
 .TP
 .BI "homography " "h00 h01 h02 h10 h11 h12 h20 h21 h22"
 .PD 0
@@ -190,6 +230,11 @@ Scene command input (write) and syntax summary (read).
 .TP
 .B /n/worktop/info
 Canvas dimensions, background, homography, and active object list.
+.TP
+.B /n/worktop/img
+Writable raw JPEG/PNG/GIF upload buffer for
+.B image
+overlays.
 .TP
 .B /lib/agent/worktop.md
 Extended agent guide including homography calibration procedure.

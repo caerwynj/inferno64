@@ -963,6 +963,13 @@ xinitscreen(int xsize, int ysize, ulong reqchan, ulong *chan, int *d)
 		&hints,			/* XA_WM_HINTS */
 		&classhints);		/* XA_WM_CLASS */
 
+	if(getenv("EMU_FULLSCREEN") != nil){
+		Atom wmstate = XInternAtom(xdisplay, "_NET_WM_STATE", False);
+		Atom wmfs = XInternAtom(xdisplay, "_NET_WM_STATE_FULLSCREEN", False);
+		XChangeProperty(xdisplay, xdrawable, wmstate, XA_ATOM, 32,
+			PropModeReplace, (unsigned char*)&wmfs, 1);
+	}
+
 	XMapWindow(xdisplay, xdrawable);
 	XFlush(xdisplay);
 

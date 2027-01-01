@@ -663,29 +663,61 @@ Image_lineop(void *fp)
 	drawline(fp, f->op);
 }
 
+static Point*
+convpoints(Array *a, Point *sbuf, int nsbuf, int *nalloc)
+{
+	int i, n;
+	Point *pts;
+	Draw_Point *dp;
+
+	*nalloc = 0;
+	if(a == H || a->len <= 0)
+		return nil;
+	n = a->len;
+	if(n <= nsbuf)
+		pts = sbuf;
+	else{
+		pts = malloc(n * sizeof(Point));
+		if(pts == nil)
+			return nil;
+		*nalloc = 1;
+	}
+	dp = (Draw_Point*)a->data;
+	for(i = 0; i < n; i++){
+		pts[i].x = dp[i].x;
+		pts[i].y = dp[i].y;
+	}
+	return pts;
+}
+
 static void
 drawsplinepoly(void *fp, int smooth, int op)
 {
 	F_Image_poly *f;
 	Image *d, *s;
-	int locked;
+	Point sbuf[32], *pts;
+	int locked, nalloc;
 
 	f = fp;
 	d = checkimage(f->dst);
 	s = checkimage(f->src);
 	if(d->display != s->display|| f->radius < 0)
 		return;
+	pts = convpoints(f->p, sbuf, nelem(sbuf), &nalloc);
+	if(pts == nil)
+		return;
 	locked = lockdisplay(d->display);
-	/* sleazy: we know that Draw_Points have same shape as Points */
 	if(smooth)
-		bezsplineop(d, (Point*)f->p->data, f->p->len,
+		bezsplineop(d, pts, f->p->len,
 			f->end0, f->end1, f->radius, s, IPOINT(f->sp), op);
 	else
-		polyop(d, (Point*)f->p->data, f->p->len, f->end0,
+		polyop(d, pts, f->p->len, f->end0,
 			f->end1, f->radius, s, IPOINT(f->sp), op);
 	checkflush(f->dst);
 	if(locked)
 		unlockdisplay(d->display);
+	if(nalloc)
+		free(pts);
 }
 
 void
@@ -793,24 +825,29 @@ drawfillsplinepoly(void *fp, int smooth, int op)
 {
 	F_Image_fillpoly *f;
 	Image *d, *s;
-	int locked;
+	Point sbuf[32], *pts;
+	int locked, nalloc;
 
 	f = fp;
 	d = checkimage(f->dst);
 	s = checkimage(f->src);
 	if(d->display != s->display)
 		return;
+	pts = convpoints(f->p, sbuf, nelem(sbuf), &nalloc);
+	if(pts == nil)
+		return;
 	locked = lockdisplay(d->display);
-	/* sleazy: we know that Draw_Points have same shape as Points */
 	if(smooth)
-		fillbezsplineop(d, (Point*)f->p->data, f->p->len,
+		fillbezsplineop(d, pts, f->p->len,
 			f->wind, s, IPOINT(f->sp), op);
 	else
-		fillpolyop(d, (Point*)f->p->data, f->p->len,
+		fillpolyop(d, pts, f->p->len,
 			f->wind, s, IPOINT(f->sp), op);
 	checkflush(f->dst);
 	if(locked)
 		unlockdisplay(d->display);
+	if(nalloc)
+		free(pts);
 }
 
 void

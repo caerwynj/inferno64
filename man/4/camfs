@@ -3,6 +3,25 @@
 camfs \- camera frame-capture file system
 .SH SYNOPSIS
 .B camfs
+[
+.B -D
+]
+[
+.B -d
+.I device
+]
+[
+.B -s
+.I WxH
+]
+[
+.B -k
+.I skip
+]
+[
+.B -n
+.I filename
+]
 .PP
 .B /n/camera/image.jpg
 .br
@@ -19,6 +38,33 @@ or
 .IR listen (1)
 so any node on the Inferno network can mount and inspect the camera
 feed.
+.PP
+The options are:
+.TP
+.B -D
+Enable Styx protocol trace output on standard error.
+.TP
+.BI -d " device"
+Set the initial host V4L2 video device (default
+.BR /dev/video0 ;
+must be under
+.B /dev/video
+or
+.BR /dev/v4l/ ).
+.TP
+.BI -s " WxH"
+Set the initial capture resolution in pixels (default
+.BR 1920x1080 ).
+.TP
+.BI -k " skip"
+Set the number of warm-up frames skipped before capturing each frame
+(default
+.BR 5 ,
+range 0-120).
+.TP
+.BI -n " filename"
+Set the name of the served JPEG image file (default
+.BR image.jpg ).
 .PP
 The served directory contains two files:
 .TP

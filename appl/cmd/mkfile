@@ -44,6 +44,7 @@ TARG=\
 	bytes.dis\
 	cal.dis\
 	calc.dis\
+	camfs.dis\
 	cat.dis\
 	cd.dis\
 	cddb.dis\
@@ -230,6 +231,7 @@ TARG=\
 	wish.dis\
 	wmexport.dis\
 	wmimport.dis\
+	worktopfs.dis\
 	xargs.dis\
 	xd.dis\
 	yacc.dis\
@@ -274,8 +276,12 @@ DISBIN=$ROOT/dis
 auhdr.dis: auplay.dis
 	rm -f auhdr.dis && cp auplay.dis auhdr.dis
 
+camfs.dis: $MODDIR/styxservers.m
+worktopfs.dis: $MODDIR/styxservers.m
 dbfs.dis: $MODDIR/styxservers.m
-rawdbfs.dis: $MODDIR/styxservers.m
+rawcamfs.dis: $MODDIR/styxservers.m
+worktopfs.dis: $MODDIR/styxservers.m
+dbfs.dis: $MODDIR/styxservers.m
 import.dis:	$MODDIR/encoding.m $MODDIR/factotum.m
 basename.dis: $MODDIR/names.m
 cleanname.dis: $MODDIR/names.m

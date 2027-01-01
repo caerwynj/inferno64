@@ -14,11 +14,14 @@ ASFLAGS=
 CC=		gcc -c 
 CFLAGS=		-g\
 		-O\
+		-fno-strict-aliasing\
+		-fno-aggressive-loop-optimizations\
 		-Wuninitialized -Wunused-variable -Wreturn-type -Wimplicit\
 		-I$ROOT/Linux/arm64/include\
 		-I$ROOT/include\
 		-DLINUX_ARM64\
 		-DSQLITE_OS_INFERNO\
+		-D_GNU_SOURCE
 
 ANSICPP=
 LD=		gcc 

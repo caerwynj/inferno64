@@ -4,6 +4,7 @@
 acme acme
 agentlobby agentlobby
 archfs archfs
+camfs camfs
 cpu grid-cpu
 dbfs dbfs
 dossrv dossrv
@@ -34,4 +35,5 @@ tarfs tarfs
 trfs trfs
 ttffs ttffs
 vacfs vacfs
+worktopfs worktopfs
 zipfs zipfs
