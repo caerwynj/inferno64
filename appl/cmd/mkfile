@@ -148,6 +148,7 @@ TARG=\
 	os.dis\
 	p.dis\
 	pause.dis\
+	pixelcamfs.dis\
 	plumb.dis\
 	plumber.dis\
 	prof.dis\

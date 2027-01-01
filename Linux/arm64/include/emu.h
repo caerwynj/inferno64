@@ -24,7 +24,7 @@ static __inline Proc *getup(void) {
 	return *(Proc **)((uintptr)p & ~(KSTACK - 1));
 }
 #else
-#define KSTACK (32 * 1024)	/* need not be power of two */
+#define KSTACK (128 * 1024)	/* need not be power of two */
 extern	Proc*	getup(void);
 #endif
 
