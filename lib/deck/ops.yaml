@@ -1,0 +1,15 @@
+title: Homelab Operations Card
+bg: #0f1b1a
+draw:
+  - rect 20 18 440 75 #18302e #50e3c2
+  - text 230 48 #50e3c2 DISTRIBUTED STYX SERVICES
+  - rect 40 105 420 225 #132524 #66e0a0
+  - text 230 135 #ffffff Registry • WikiFS • Venti • KGFS • ClawFS
+  - text 230 175 #f4c542 Click a button below to query live state
+buttons:
+  - Registry Index | sh cat /mnt/registry/index
+  - Wiki Pages | sh cat /n/wiki/map
+  - Date & Uptime | sh date
+  - Back Home | goto home
+text:
+  - Live homelab card powered by Inferno shell commands and Styx namespaces.

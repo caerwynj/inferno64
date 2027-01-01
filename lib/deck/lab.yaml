@@ -1,0 +1,20 @@
+title: Computer Lab — Bell Labs Room 1127
+bg: #14121f
+draw:
+  - rect 20 18 440 75 #231e38 #f4c542
+  - text 230 48 #f4c542 ROOM 1127: ALGORITHMS & EXPERIMENTS
+  - oval 60 110 140 190 #3a7ca5 #ffffff
+  - text 100 150 #ffffff R110
+  - oval 190 110 270 190 #d9534f #ffffff
+  - text 230 150 #ffffff P3
+  - oval 320 110 400 190 #2e7d32 #ffffff
+  - text 360 150 #ffffff DES
+  - line 140 150 190 150 #f4c542
+  - line 270 150 320 150 #f4c542
+buttons:
+  - Run DES Benchmark | sh desim -n 500 -a 5.0
+  - Claim Lab Badge | set lab_badge=unlocked
+  - Back Home | goto home
+text:
+  - Launch !CALab, !Tiles, !FreeCell, or run desim directly from this card.
+  - Current badge state: $(lab_badge)

@@ -77,14 +77,27 @@ dirwin_cfg := array[] of {
 
 	"frame .mbar",
 	"menubutton .mbar.opt -text {Options} -menu .opt",
+	"menubutton .mbar.sel -text {Selection} -menu .sel",
 	".mbar configure $font",
 	".mbar.opt configure $font",
-	"pack .mbar.opt -side left",
+	".mbar.sel configure $font",
+	"pack .mbar.opt .mbar.sel -side left",
 	"pack .fc.scroll -side left -fill y",
 	"pack .fc.c -fill both -expand 1",
 	"pack .mbar -fill x",
 	"pack .fc -fill both -expand 1",
 	"pack propagate . 0",
+
+	# Selection menu
+	"menu .sel",
+	".sel configure $font",
+	".sel add command -text {Select All} -command {send opt selall}",
+	".sel add command -text {Clear Selection} -command {send opt selclr}",
+	".sel add separator",
+	".sel add command -text {Plumb Selected} -command {send opt plumbsel}",
+	".sel add command -text {Pin to Pinboard} -command {send opt pinsel}",
+	".sel add separator",
+	".sel add command -text {Refresh} -command {send opt refresh}",
 
 	# prepare cursor
 	"image create bitmap waiting -file cursor.wait",
@@ -129,6 +142,7 @@ FilerWin: adt
 	nde: int;
 	now: int;
 	de: array of ref Sys->Dir;
+	sel: array of int;
 	hide: int;
 
 	dragging: int;
@@ -322,6 +336,26 @@ f:	for(;;) alt {
 			w.hide = 0;
 		"hidedot" =>
 			w.hide = 1;
+		"selall" =>
+			for(si := 0; si < len w.sel; si++)
+				if(!(w.hide && si > 0 && w.de[si].name[0] == '.'))
+					w.sel[si] = 1;
+		"selclr" =>
+			for(si := 0; si < len w.sel; si++)
+				w.sel[si] = 0;
+		"plumbsel" =>
+			for(si := 0; si < len w.sel && si < w.nde; si++)
+				if(w.sel[si])
+					button3(w, w.de[si]);
+			continue f;
+		"pinsel" =>
+			pfd := sys->open("/chan/pinboard", Sys->OWRITE);
+			if(pfd != nil) {
+				for(si := 0; si < len w.sel && si < w.nde; si++)
+					if(w.sel[si])
+						sys->fprint(pfd, "pin %s%s\n", w.path, w.de[si].name);
+			}
+			continue f;
 		}
 		tk->cmd(t, ".fc.c delete all");
 		drawdir(w);
@@ -350,6 +384,22 @@ f:	for(;;) alt {
 		case action[0] {
 		'1' =>
 			button1(w, w.de[nd]);
+		'2' =>
+			if(nd >= 0 && nd < len w.sel) {
+				w.sel[nd] = !w.sel[nd];
+				tk->cmd(t, ".fc.c delete all");
+				drawdir(w);
+				tk->cmd(t, "update");
+			}
+		's' =>
+			if(nd >= 0 && nd < len w.sel) {
+				for(si := 0; si < len w.sel; si++)
+					w.sel[si] = 0;
+				w.sel[nd] = 1;
+				tk->cmd(t, ".fc.c delete all");
+				drawdir(w);
+				tk->cmd(t, "update");
+			}
 		'3' =>
 			button3(w, w.de[nd]);
 		'm' =>
@@ -401,6 +451,7 @@ getdir(w: ref FilerWin, dir: string)
 		if(l > 4 && s[l-4:] == ".dis")
 			w.de[i].mode |= 8r111;
 	}
+	w.sel = array[w.nde] of { * => 0 };
 	tkclient->settitle(t, sysnam+w.path);
 }
 
@@ -588,11 +639,15 @@ drawdirtxt(w: ref FilerWin)
 			w.de[i].length,
 			daytime->filet(w.now, w.de[i].mtime),
 			w.de[i].name);
+		if(i < len w.sel && w.sel[i])
+			tk->cmd(t, sys->sprint(".fc.c create rectangle 4 %d 420 %d -fill #cce0ff -outline #6699cc", y-7, y+8));
 		id := tk->cmd(t, ".fc.c create text 10 "+string y+
 				" -anchor w -text {"+s+"}");
 
 		base := ".fc.c bind "+id;
+		tk->cmd(t, base+" <Button-1> {send fc s "+string i+"}");
 		tk->cmd(t, base+" <Double-Button-1> {send fc 1 "+string i+"}");
+		tk->cmd(t, base+" <Button-2> {send fc 2 "+string i+"}");
 		tk->cmd(t, base+" <Button-3> {send fc 3 "+string i+"}");
 		tk->cmd(t, base+" <Motion-Button-3> {}");
 		tk->cmd(t, base+" <Motion-Button-1> {send fc m "+string i+"}");
@@ -644,6 +699,9 @@ drawdirico(w_win: ref FilerWin)
 		ft := filetype(t, w_win.de[i], w_win.de[i].name);
 		img := ft.tkname;
 		
+		if(i < len w_win.sel && w_win.sel[i])
+			tk->cmd(t, sys->sprint(".fc.c create rectangle %d %d %d %d -fill #cce0ff -outline #6699cc",
+				x - xwid/2 + 2, y - 18, x + xwid/2 - 2, y + 38));
 		id := tk->cmd(t, ".fc.c create image "+sx+" "+
 				string y+" -image "+img);
 
@@ -667,6 +725,7 @@ drawdirico(w_win: ref FilerWin)
 
 		# Bindings for the icon
 		base := ".fc.c bind "+id;
+		tk->cmd(t, base+" <Button-1> {send fc s "+string i+"}");
 		tk->cmd(t, base+" <Double-Button-1> {send fc 1 "+string i+"}");
 		tk->cmd(t, base+" <Button-2> {send fc 2 "+string i+"}");
 		tk->cmd(t, base+" <Motion-Button-2> {}");
@@ -676,6 +735,7 @@ drawdirico(w_win: ref FilerWin)
 
 		# Bindings for the text
 		base = ".fc.c bind "+id_txt;
+		tk->cmd(t, base+" <Button-1> {send fc s "+string i+"}");
 		tk->cmd(t, base+" <Double-Button-1> {send fc 1 "+string i+"}");
 		tk->cmd(t, base+" <Button-2> {send fc 2 "+string i+"}");
 		tk->cmd(t, base+" <Motion-Button-2> {}");

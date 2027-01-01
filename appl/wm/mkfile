@@ -21,11 +21,13 @@ TARG=\
 	coffee.dis\
 	collide.dis\
 	colors.dis\
+	config.dis\
 	cprof.dis\
 	date.dis\
 	deb.dis\
 	debdata.dis\
 	debsrc.dis\
+	deck.dis\
 	dir.dis\
 	edit.dis\
 	filename.dis\

@@ -1,0 +1,21 @@
+title: Bell Labs 1995 — Inferno64 Deck
+bg: #101820
+draw:
+  - rect 20 18 440 90 #182838 #66e0a0
+  - text 230 44 #66e0a0 INFERNO64 HYPERCARD DECK
+  - text 230 70 #a0c8e0 Personal Hobby Space — Sovereign Homelab OS
+  - rect 30 115 210 230 #1c2430 #3a7ca5
+  - text 120 145 #f4c542 COMPUTER LAB
+  - text 120 175 #ffffff CA / Penrose / DES
+  - text 120 205 #66e0a0 Badge: $(lab_badge)
+  - rect 250 115 430 230 #1c2430 #d9534f
+  - text 340 145 #f4c542 HOMELAB OPS
+  - text 340 175 #ffffff Styx Services & Wiki
+  - text 340 205 #50e3c2 Mode: $(mode)
+buttons:
+  - Enter Lab Card | goto lab
+  - Homelab Status | goto ops
+  - Set Cyber Mode | set mode=cyberpunk95
+text:
+  - Welcome to wm/deck! Cards live as YAML files under /lib/deck/.
+  - Ask Claw to design and add new interactive cards at any time.
