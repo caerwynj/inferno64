@@ -36,8 +36,12 @@ canlock(Lock *l)
 void
 unlock(Lock *l)
 {
+#if defined(__GNUC__) || defined(__clang__)
+	__atomic_store_n(&l->val, 0, __ATOMIC_RELEASE);
+#else
 	coherence();
 	l->val = 0;
+#endif
 }
 
 void

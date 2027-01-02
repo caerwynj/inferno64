@@ -973,17 +973,19 @@ Serve:
 		if(fid != nil){
 			if(fid.session.refcount == 0){
 				n := fidnode(fid);
-				<-n.active;
-				n.stopbufproc <-= 1;
-				n.active <-= 0;
-				nodes.del(fid.session.handle);
-				if(n.info == nil)
-					log(sys->sprint("worker leave '' %q", n.ipaddr));
-				else{
-					if(--n.info.connected == 0)
-						n.info.disconnecttime = now();
-					log(sys->sprint("worker leave %q %q", n.info.name, n.ipaddr));
-					n.info.delipaddr(n.ipaddr);
+				if(n != nil){
+					<-n.active;
+					n.stopbufproc <-= 1;
+					n.active <-= 0;
+					nodes.del(fid.session.handle);
+					if(n.info == nil)
+						log(sys->sprint("worker leave '' %q", n.ipaddr));
+					else{
+						if(--n.info.connected == 0)
+							n.info.disconnecttime = now();
+						log(sys->sprint("worker leave %q %q", n.info.name, n.ipaddr));
+						n.info.delipaddr(n.ipaddr);
+					}
 				}
 			}
 			j := jobs.find(int fid.path >> QShift);
@@ -1045,6 +1047,8 @@ groupmembership(uname: string): int
 ingroup(nil: ref Styxserver, fid: ref Fid, g: string): int
 {
 	n := fidnode(fid);
+	if(n == nil)
+		return 0;
 	gid := 0;
 	case g {
 	"admin" =>

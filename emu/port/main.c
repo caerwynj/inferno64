@@ -233,8 +233,12 @@ putenvqv(char *name, char **v, int n, int conf)
 void
 nofence(void)
 {
+#if defined(__GNUC__) || defined(__clang__)
+	__sync_synchronize();
+#else
 	int i;
 	USED(i);
+#endif
 }
 
 void

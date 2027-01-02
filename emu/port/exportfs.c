@@ -14,8 +14,8 @@ enum
 	MAXRPCDEF		= IOHDRSZ+MAXFDATA,	/* initial/default */
 	MAXRPCMAX	= IOHDRSZ+64*1024,	/* most every allowed */
 	MSGHDRSZ	= BIT32SZ+BIT8SZ+BIT16SZ,
-	MAXEXSLAVES	= 64,
-	MAXIDLEEXSLAVES	= 8
+	MAXEXSLAVES	= 512,
+	MAXIDLEEXSLAVES	= 16
 };
 
 struct Export
@@ -76,6 +76,7 @@ struct
 	Exq	*tail;
 	int	nslaves;	/* total live exslave kprocs */
 	int	nidle;		/* exslaves waiting for work */
+	int	nqueued;	/* queued requests awaiting a slave */
 }exq;
 
 static void	exshutdown(Export*);
@@ -339,12 +340,21 @@ exportproc(void *a)
 				exq.tail->next = q;
 			q->next = nil;
 			exq.tail = q;
-			spawn_slave = (exq.nidle == 0 && exq.nslaves < MAXEXSLAVES);
+			exq.nqueued++;
+			spawn_slave = (exq.nqueued > exq.nidle && exq.nslaves < MAXEXSLAVES);
 			if(spawn_slave)
 				exq.nslaves++;
 			unlock(&exq.l);
-			if(spawn_slave)
-				kproc("exslave", exslave, nil, 0);
+			if(spawn_slave){
+				if(waserror()){
+					lock(&exq.l);
+					exq.nslaves--;
+					unlock(&exq.l);
+				}else{
+					kproc("exslave", exslave, nil, 0);
+					poperror();
+				}
+			}
 			Wakeup(&exq.rwait);
 		}
 	}
@@ -376,6 +386,8 @@ exflushed(Export *fs, Exq *fq)
 	for(last = &exq.head; (q = *last) != nil; last = &q->next)
 		if(q->export == fs && q->in.tag == fq->in.oldtag){
 			*last = q->next;
+			if(exq.nqueued > 0)
+				exq.nqueued--;
 			unlock(&exq.l);
 			/* not yet started: discard, and Rflush */
 			exfreeq(q);
@@ -441,6 +453,8 @@ exshutdown(Export *fs)
 	for(last = &exq.head; (q = *last) != nil;)
 		if(q->export == fs){
 			*last = q->next;
+			if(exq.nqueued > 0)
+				exq.nqueued--;
 			exfreeq(q);
 		}else
 			last = &q->next;
@@ -545,9 +559,8 @@ exslave(void *a)
 			continue;
 		}
 		exq.head = q->next;
-		if(exq.head != nil)
-			Wakeup(&exq.rwait);
-
+		if(exq.nqueued > 0)
+			exq.nqueued--;
 		qunlock(&exq.qwait);
 
 		/*
@@ -564,6 +577,8 @@ exslave(void *a)
 		fs->work = q;
 		unlock(&fs->l);
 		unlock(&exq.l);
+		if(exq.head != nil)
+			Wakeup(&exq.rwait);
 
 		up->env->pgrp = q->export->pgrp;
 		up->env->egrp = q->export->egrp;
@@ -638,6 +653,9 @@ exslave(void *a)
 		unlock(&fs->l);
 
 		notkilled();
+		up->env->pgrp = nil;
+		up->env->egrp = nil;
+		up->env->fgrp = nil;
 		exfreeq(q);
 	}
 }
