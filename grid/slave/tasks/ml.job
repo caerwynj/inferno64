@@ -1,6 +1,17 @@
 load std
-# Owen worker task script for inferno-ml hyperparameter sweep runs (from mlgen)
+# Owen worker task script for inferno-ml hyperparameter sweep runs (from mlgen).
+# Loads /dis/ml/*.dis and optional input datasets over the host Styx mount (/n/gridfs).
+fn ensure_gridfs {
+	if {! ftest -e /n/gridfs/dis/ml} {
+		if {! ~ $#OWEN_FSADDR 0} {
+			mount -A $OWEN_FSADDR /n/gridfs >[2]/dev/null
+			bind -b /n/gridfs/dis/ml /dis/ml >[2]/dev/null
+		}
+	}
+}
+
 fn runtask {
+	ensure_gridfs
 	line := `{cat}
 	(idx cmd args) := $line
 	/dis/ml/$cmd.dis $args > result

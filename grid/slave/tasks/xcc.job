@@ -1,8 +1,25 @@
 load std
-# Owen worker task script for XCC prefix subproblems (from xccgen)
+# Owen worker task script for XCC prefix subproblems (from xccgen).
+# Reads problem files and xcc_split.dis directly over the host Styx mount (/n/gridfs).
+fn ensure_gridfs {
+	if {! ftest -e /n/gridfs/dis/taocp/xcc_split.dis} {
+		if {! ~ $#OWEN_FSADDR 0} {
+			mount -A $OWEN_FSADDR /n/gridfs >[2]/dev/null
+			bind -b /n/gridfs/dis/taocp /dis/taocp >[2]/dev/null
+			bind -b /n/gridfs/appl/taocp /appl/taocp >[2]/dev/null
+		}
+	}
+}
+
 fn runtask {
+	ensure_gridfs
 	line := `{cat}
 	(idx dlxfile prefix) := $line
+	if {! ftest -f $dlxfile} {
+		if {ftest -f /n/gridfs^$dlxfile} {
+			dlxfile = /n/gridfs^$dlxfile
+		}
+	}
 	if {~ $prefix 'NONE' ''} {
 		/dis/taocp/xcc_split.dis -s $dlxfile > result
 	} {

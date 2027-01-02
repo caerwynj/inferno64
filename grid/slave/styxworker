@@ -1,0 +1,26 @@
+#!/dis/sh.dis
+# Launch an Owen worker whose tasks, Dis binaries, and problem data come directly
+# from the host's Styx filesystem mounted at /n/gridfs (no scp required).
+#
+# Usage: grid/slave/styxworker <sysname> <fsaddr> <nodecfg>
+load std
+if {! ~ $#* 3} {
+	echo 'usage: styxworker sysname fsaddr nodecfg' >[1=2]
+	raise usage
+}
+(name fsaddr cfg) := $*
+echo -n $name > /dev/sysname
+or {ftest -e /net/cs} {ndb/cs}
+OWEN_FSADDR = $fsaddr
+if {mount -A $fsaddr /n/gridfs} {
+	bind -b /n/gridfs/grid/slave/tasks /grid/slave
+	bind -b /n/gridfs/dis/owen /dis/owen
+	bind -b /n/gridfs/dis/taocp /dis/taocp
+	bind -b /n/gridfs/dis/ml /dis/ml
+	bind -b /n/gridfs/appl/taocp /appl/taocp
+	echo 'styxworker:' $name 'mounted' $fsaddr 'at /n/gridfs'
+} {
+	echo 'styxworker:' $name 'warning: failed to mount' $fsaddr ', falling back to local tasks' >[1=2]
+	bind -a /grid/slave/tasks /grid/slave
+}
+owen/worker $cfg
