@@ -51,6 +51,7 @@ init(root, work: string, state: string, kick: chan of int, argv: list of string)
 	USAGE: con "mlgen [-kv] [-o resultfile] sweepfile [jobtype]";
 
 	params := TGsimple->Defaultparams;
+	params.keepall = 1;
 	while((opt := arg->opt()) != 0) {
 		case opt {
 		'k' =>
@@ -72,7 +73,7 @@ init(root, work: string, state: string, kick: chan of int, argv: list of string)
 	if(argv == nil)
 		argv = "ml" :: nil;
 	if(resultfile == nil)
-		resultfile = sweepfile + ".results";
+		resultfile = work + "/results.txt";
 	return tgsimple->init(params, argv, root, work, state, kick, gen);
 }
 
@@ -142,7 +143,11 @@ get(fd: ref Sys->FD): int
 	d := array of byte rec;
 	if(sys->write(fd, d, len d) != len d)
 		return -1;
-	return idx;
+	stat := Sys->nulldir;
+	stat.name = "param";
+	if(sys->fwstat(fd, stat) == -1)
+		return -1;
+	return 0;
 }
 
 verify(nil: int, nil: ref Sys->FD): string

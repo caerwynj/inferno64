@@ -4,4 +4,13 @@ or {ftest -e /net/cs} {ndb/cs}
 or {ftest -e /mnt/registry/index} {mount -A tcp!127.0.0.1!6675 /mnt/registry}
 addr := `{ndb/regquery resource owen | sed 's/ .*//; 1q'}
 if {~ $#addr 0} {addr = tcp!127.0.0.1!6676}
-owen/jobmonitor -A $addr
+if {ftest -d /grid/master/work} {
+	owen/jobmonitor -A $addr
+} {
+	fsaddr := `{ndb/regquery resource fs | sed 's/ .*//; 1q'}
+	if {~ $#fsaddr 0} {
+		owen/jobmonitor -A $addr
+	} {
+		owen/jobmonitor -A $addr $fsaddr
+	}
+}

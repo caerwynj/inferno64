@@ -1,4 +1,3 @@
-jobconfig: ml
-cmd: mlgen
-	-o	"Output results file"	/tmp/ml.results
-	file	"Sweep config file"	/tmp/ml_sweep.txt
+jobconfig: ML
+cmd: ml
+path	'Sweep config file'	0 ''	/tmp	txt

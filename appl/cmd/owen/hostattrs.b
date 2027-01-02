@@ -57,8 +57,21 @@ getattrs(): Attrs[string]
 
 procsys(a: Attrs[string], d: string): Attrs[string]
 {
-	a = a.add("ostype", readfile(d+"/proc/sys/kernel/ostype", 1));
-	a = a.add("osrelease", readfile(d+"/proc/sys/kernel/osrelease", 1));
+	ostype := readfile(d+"/proc/sys/kernel/ostype", 1);
+	osrel := readfile(d+"/proc/sys/kernel/osrelease", 1);
+	if(ostype == nil){
+		if(sys->stat(d+"/system/build.prop").t0 != -1)
+			ostype = "Android";
+		else
+			ostype = "Linux";
+	}
+	if(osrel == nil){
+		ver := readfile(d+"/proc/version", 1);
+		if(ver != nil)
+			osrel = field(2, sys->tokenize(ver, " ").t1);
+	}
+	a = a.add("ostype", ostype);
+	a = a.add("osrelease", osrel);
 	a = a.add("load", field(1, sys->tokenize(readfile(d+"/proc/loadavg", 1), " ").t1));
 	return a;
 }
@@ -70,18 +83,52 @@ meminfo(a: Attrs[string], d: string): Attrs[string]
 		return a;
 	if((hd lines)[0] == ' ')
 		lines = tl lines;		# remove column descriptions
-	# lines are in the form:
-	# Mem:  526159872 186286080 339873792        0 33308672 68141056
+	memtotal := big -1;
+	memfree := big -1;
+	memavail := big -1;
+	swaptotal := big -1;
+	swapfree := big -1;
+	gotlegacy := 0;
 	for(; lines != nil; lines = tl lines){
-		(n, toks) := sys->tokenize(hd lines, " ");
+		(n, toks) := sys->tokenize(hd lines, " \t");
 		if(n < 2)
 			continue;
 		case hd toks {
 		"Mem:" =>
 			a = a.add("memphys", sys->sprint("%q %q", field(2, toks), field(1, toks)));
+			gotlegacy = 1;
 		"Swap:" =>
 			a = a.add("memswap", sys->sprint("%q %q", field(2, toks), field(1, toks)));
+		"MemTotal:" =>
+			memtotal = big field(1, toks) * big 1024;
+		"MemFree:" =>
+			memfree = big field(1, toks) * big 1024;
+		"MemAvailable:" =>
+			memavail = big field(1, toks) * big 1024;
+		"SwapTotal:" =>
+			swaptotal = big field(1, toks) * big 1024;
+		"SwapFree:" =>
+			swapfree = big field(1, toks) * big 1024;
 		}
+	}
+	if(!gotlegacy && memtotal > big 0){
+		freeb := memavail;
+		if(freeb < big 0)
+			freeb = memfree;
+		if(freeb < big 0)
+			freeb = big 0;
+		usedb := memtotal - freeb;
+		if(usedb < big 0)
+			usedb = big 0;
+		a = a.add("memphys", sys->sprint("%bd %bd", usedb, memtotal));
+	}
+	if(!gotlegacy && swaptotal > big 0){
+		if(swapfree < big 0)
+			swapfree = big 0;
+		useds := swaptotal - swapfree;
+		if(useds < big 0)
+			useds = big 0;
+		a = a.add("memswap", sys->sprint("%bd %bd", useds, swaptotal));
 	}
 	return a;
 }
@@ -101,6 +148,12 @@ cpuinfo(a: Attrs[string], d: string): Attrs[string]
 		case hd toks {
 		"vendor_id" =>
 			cpukind = field(2, toks);
+		"Processor" or "Hardware" =>
+			if(cpukind == nil)
+				cpukind = field(2, toks);
+		"CPU" =>
+			if(hd tl toks == "architecture" && cpukind == nil)
+				cpukind = "ARMv" + field(3, toks);
 		"cpu" =>
 			if(hd tl toks == "MHz")
 				mhz = field(3, toks);
@@ -108,6 +161,20 @@ cpuinfo(a: Attrs[string], d: string): Attrs[string]
 			ncpu++;
 		}
 	}
+	if(mhz == nil){
+		maxkhz := 0;
+		for(i := 0; i < 16; i++){
+			f := readfile(sys->sprint("%s/sys/devices/system/cpu/cpu%d/cpufreq/cpuinfo_max_freq", d, i), 1);
+			if(f == nil)
+				f = readfile(sys->sprint("%s/sys/devices/system/cpu/cpu%d/cpufreq/scaling_max_freq", d, i), 1);
+			if(f != nil && int f > maxkhz)
+				maxkhz = int f;
+		}
+		if(maxkhz > 0)
+			mhz = string (maxkhz / 1000);
+	}
+	if(cpukind == nil)
+		cpukind = "CPU";
 	if(ncpu == 0)
 		ncpu = 1;
 	a = a.add("cputype", sys->sprint("%q %q %d", cpukind, mhz, ncpu));

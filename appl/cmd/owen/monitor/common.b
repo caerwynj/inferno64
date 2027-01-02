@@ -275,49 +275,30 @@ formatno(n: int): string
 getbarimg(): ref Image
 {
 	barimg := display.newimage(((0,0),(104,BARH)), Draw->RGB24, 0, Draw->White);
-	v1 := 238;
-	barimg.line((1,1),(1,BARH-2), ED, ED, 0, display.rgb(v1,v1,v1), (0,0));
-	barimg.line((102,1),(102,BARH-2), ED, ED, 0, display.rgb(v1,v1,v1), (0,0));
-	barimg.line((1,1),(102,1), ED, ED, 0, display.rgb(v1,v1,v1), (0,0));
-	barimg.line((1,BARH-2),(102,BARH-2), ED, ED, 0, display.rgb(v1,v1,v1), (0,0));
-	s := 107;
-	mv := (330-s)/(BARH-4);
-	for (i := 0; i < BARH - 4; i++) {
-		barimg.line((2,2+i),(101,2+i), ED, ED, 0, display.rgb(s,s,s), (0,0));
-		s += mv;
-		if (s > 255)
-			s = 255;
-	}
-
+	barimg.draw(barimg.r, display.rgb(188, 198, 212), nil, (0,0));
+	barimg.draw(((1,1),(103,BARH-1)), display.rgb(232, 237, 244), nil, (0,0));
 	return barimg;
 }
 
 getcol(i: int): ref Image
 {
-	h := BARH - 4;
-	rgb := array[] of { byte 0, byte 0, byte 0 };
-	mv := 160/h;
-	startval := byte 125;
-	if (i < 2)
-		rgb[i] = startval;
-	if (i == 2) {
-		rgb[1] = startval;
-		rgb[2] = startval;
+	# 0 = completed (green), 1 = waiting/free (blue), 2 = running (amber), 3 = failed/inuse (red)
+	r, g, b: int;
+	case i {
+	0 => (r, g, b) = (46, 160, 67);
+	1 => (r, g, b) = (56, 139, 253);
+	2 => (r, g, b) = (210, 153, 34);
+	* => (r, g, b) = (218, 54, 51);
 	}
-	if (i == 3)
-		rgb[2] = startval;
-
+	h := BARH - 4;
 	col := display.newimage(((0,0),(1,h)), Draw->RGB24, 1, Draw->Black);
 	for (j := 0; j < h; j++) {
-		for (n := 0; n < 3; n++) {
-			v := int rgb[n] + mv;
-			if (v > 255)
-				v = 255;
-			rgb[n] = byte v;
-		}
-		col.writepixels(((0,j),(1,j+1)), rgb);
+		delta := (h/2 - j) * 6;
+		cr := min(255, max(0, r + delta));
+		cg := min(255, max(0, g + delta));
+		cb := min(255, max(0, b + delta));
+		col.draw(((0,j),(1,j+1)), display.rgb(cr, cg, cb), nil, (0,0));
 	}
-
 	return col;
 }
 
@@ -378,11 +359,11 @@ makeheadings(top: ref Tk->Toplevel, startcol, stype: int, frame: string, heading
 		si := string i++;
 		(text, image) := hd headings;
 		if (text == nil)
-			tkcmd(top, "frame "+frame+".b"+si+" -borderwidth 1 -relief raised ");
+			tkcmd(top, "frame "+frame+".b"+si+" -borderwidth 1 -relief raised -bg "+bgheader);
 		else
 			tkcmd(top, "button "+frame+".b"+si+" -anchor w -takefocus 0" +
 				" -command {send butchan sort "+string stype+" "+string (send++) +"} "+
-				" -text {"+text+"} -borderwidth 1 -relief raised "+font);
+				" -text {"+text+"} -bg "+bgheader+" -fg "+fgaccent+" -borderwidth 1 -relief raised "+fontbsm);
 		tkcmd(top, "grid "+frame+".b"+si+" -sticky ewns -row 0 -column "+si);
 		if (image != nil)
 			tkcmd(top, frame+".b"+si+" configure -image "+image+" -anchor center");
@@ -740,4 +721,21 @@ readfile(filename: string): (string, int)
 		s += string buf[:i];
 	}
 	return (s, 0);
+}
+
+stripport(addr: string): string
+{
+	for (i := 0; i < len addr; i++)
+		if (addr[i] == '!')
+			return addr[:i];
+	return addr;
+}
+
+formatsize(n: big): string
+{
+	if (n < big 1024)
+		return sys->sprint("%bd B", n);
+	if (n < big (1024 * 1024))
+		return sys->sprint("%.1f KB", real n / 1024.0);
+	return sys->sprint("%.1f MB", real n / (1024.0 * 1024.0));
 }

@@ -234,6 +234,11 @@ init(nil: ref Draw->Context, argv: list of string)
 				workdir = val;
 			"nproc" =>
 				ncpu = int val;
+				if(ncpu > 0 && (cv := nodeattrs.get("cputype")) != nil){
+					ctoks := str->unquoted(cv);
+					if(len ctoks >= 2)
+						nodeattrs = nodeattrs.add("cputype", sys->sprint("%q %q %d", hd ctoks, hd tl ctoks, ncpu));
+				}
 			"auth" =>
 				if(val == "0")
 					noauth = 1;

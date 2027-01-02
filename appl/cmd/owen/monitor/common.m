@@ -16,7 +16,17 @@ Common: module {
 	MAXBACKOFF: con 5 * MIN * 1000;
 	font: con " -font /fonts/charon/plain.normal.font";
 	fontb: con " -font /fonts/charon/bold.normal.font";
+	fontsm: con " -font /fonts/charon/plain.small.font";
+	fontbsm: con " -font /fonts/charon/bold.small.font";
+	fontcw: con " -font /fonts/charon/cw.small.font";
 	nobg: con " -bg #00000000 ";
+	bgchrome: con "#eef1f5";
+	bgcard: con "#ffffff";
+	bgheader: con "#dfe6ef";
+	bgsel: con "#cfe2ff";
+	bgselovl: con "#388bfd*0.20";
+	fgaccent: con "#1b4f72";
+	fgmuted: con "#5a6675";
 	
 	schedulepath: con "/n/remote";
 	adminpath: con "/n/remote/admin";
@@ -58,6 +68,8 @@ Common: module {
 	sortint: fn (a,b: int): int;
 	tkhandler: fn (top: ref Tk->Toplevel, butchan, titlechan: chan of string);
 	formattime: fn (secs: int): string;
+	formatsize: fn (n: big): string;
+	stripport: fn (addr: string): string;
 	readfile: fn (filename: string): (string, int);
 
 	jobcol: array of string;

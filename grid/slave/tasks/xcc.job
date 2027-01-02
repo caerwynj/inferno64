@@ -1,11 +1,18 @@
 load std
 # Owen worker task script for XCC prefix subproblems (from xccgen)
-fn run {
-	read line
-	(idx dlxfile prefix) := `{echo $line}
+fn runtask {
+	line := `{cat}
+	(idx dlxfile prefix) := $line
 	if {~ $prefix 'NONE' ''} {
-		/dis/taocp/xcc_split.dis -s $dlxfile
+		/dis/taocp/xcc_split.dis -s $dlxfile > result
 	} {
-		/dis/taocp/xcc_split.dis -s -p $prefix $dlxfile
+		/dis/taocp/xcc_split.dis -s -p $prefix $dlxfile > result
 	}
+}
+
+fn submit {
+	cat result
+}
+
+fn killtask {
 }

@@ -81,7 +81,7 @@ nodesfmtspecmin := array[] of {
 };
 nodesfmtmin, nodesfmtall: Fmtfile;
 
-nCONNECTED, nNAME, nIP, nCPU, nMEM, nTASKS, nJOB, nTIMESCHEME, nLASTCON, nPACKAGE: con iota;
+nCONNECTED, nNAME, nIP, nOS, nCPU, nMEM, nTASKS, nJOB, nTIMESCHEME, nLASTCON, nPACKAGE: con iota;
 nGROUP, nNONGROUP, nRUNNING, nNONRUNNING, nALL: con iota;
 
 pNAME, pVERSION: con iota;
@@ -90,7 +90,15 @@ NODES, PACKAGES, NSORTS: con iota;
 
 font: con Common->font; 
 fontb: con Common->fontb; 
+fontsm: con Common->fontsm;
+fontbsm: con Common->fontbsm;
 nobg: con Common->nobg; 
+bgchrome: con Common->bgchrome;
+bgcard: con Common->bgcard;
+bgheader: con Common->bgheader;
+bgsel: con Common->bgsel;
+bgselovl: con Common->bgselovl;
+fgaccent: con Common->fgaccent;
 adminpath: con Common->adminpath;
 
 display: ref Draw->Display;
@@ -114,9 +122,9 @@ SortName: adt {
 NodeStatus: adt {
 	name, address: string;
 	cpu, ncpu, mem: int;
-	connections, lastcon, completedtasks, show, inglobal: int;
+	connections, lastcon, completedtasks, failedtasks, show, inglobal: int;
 	blacklisted, selected: int;
-	ostype, timescheme: string;
+	ostype, osrelease, jobtypes, timescheme: string;
 	jobs: array of ref NodeTask;
 	cmp: fn (a1, a2: ref NodeStatus, sortkey: int): int;
 	packagever: array of string;
@@ -137,7 +145,7 @@ Context: adt {
 	ans: array of ref NodeStatus;
 	lastsortmode: array of int;
 	invsortmode: array of int;
-	dispmode, invert, selectedjob, showallnodes: int;
+	dispmode, invert, selectedjob, showallnodes, workersonly: int;
 	aminsize: array of array of int;
 	nodesver, auto, visible, firsti, nodesppage,
 	maxnodesppage, oneselected: int;
@@ -153,18 +161,20 @@ nodeheadings := array[] of {
 	" ",
 	"Name",
 	"IP Address",
+	"OS",
 	"CPU",
 	"Mem",
 	"Tasks",
-	"Jobs",
-	"Time Scheme",
-	"Last Connected",
+	"Active Jobs",
+	"Schedule",
+	"Last Seen",
 };
 
 nodewidgets := array[] of {
 	".nodelimg",
 	".nodelname",
 	".nodelip",
+	".nodelos",
 	".nodelcpu",
 	".nodelmem",
 	".nodeltasks",
@@ -183,8 +193,9 @@ nodectlicons := array[] of {
 };
 
 mainscr := array[] of {
-	"frame .f",
-	"frame .fnode -relief raised",
+	"frame .f -bg "+bgchrome,
+	"frame .fbody -bg "+bgchrome,
+	"frame .fnode -relief sunken -borderwidth 1 -bg "+bgcard,
 	"pack .f -fill both -expand 1",
 };
 
@@ -217,27 +228,24 @@ edittimescr := array[] of {
 
 nodedispscr := array[] of {
 	"canvas .fnode.c -xscrollcommand {.fnode.sbx set} " +
-		" -relief sunken -xscrollincrement 20 -width 50 -height 50 -bg white",
+		" -relief flat -borderwidth 0 -xscrollincrement 20 -width 50 -height 50 -bg white",
 	"scrollbar .fnode.sbx -command {.fnode.c xview} -orient horizontal",
 	"scrollbar .fnode.sby -command {send scrollchan} ",
 	"panel .fnode.ppwr",
-	"label .fnode.lshow -text {(0/0 nodes) } -font /fonts/charon/plain.small.font",
-	"label .fnode.lpower -text {Power: 0 Mhz} -font /fonts/charon/plain.small.font",
-	"label .fnode.linusel -text { ( Using:} -font /fonts/charon/plain.small.font",
-	"label .fnode.lfreel -text { Free:} -font /fonts/charon/plain.small.font",
-	"label .fnode.lb -text {)   } -font /fonts/charon/plain.small.font",
-	"label .fnode.linuse -text {0%} -font /fonts/charon/plain.small.font -fg #cc2222",
-	"label .fnode.lfree -text {0%} -font /fonts/charon/plain.small.font -fg #009900",
-#	"frame .fnode.fheading",
-	"frame .fnode.fshow",
-	"grid .fnode.lpower .fnode.linusel .fnode.linuse "+
+	"label .fnode.lshow -text {  0 / 0 nodes} -bg "+bgchrome+fontbsm,
+	"label .fnode.lpower -text {Power: 0 Mhz} -bg "+bgchrome+fontsm,
+	"label .fnode.linusel -text {  Using:} -bg "+bgchrome+fontsm,
+	"label .fnode.lfreel -text {  Free:} -bg "+bgchrome+fontsm,
+	"label .fnode.lb -text {   } -bg "+bgchrome+fontsm,
+	"label .fnode.linuse -text {0%} -bg "+bgchrome+" -fg #cc2222"+fontbsm,
+	"label .fnode.lfree -text {0%} -bg "+bgchrome+" -fg #117a37"+fontbsm,
+	"frame .fnode.fshow -bg "+bgchrome,
+	"grid .fnode.lshow .fnode.lpower .fnode.linusel .fnode.linuse "+
 		".fnode.lfreel .fnode.lfree .fnode.lb " +
-		".fnode.ppwr -in .fnode.fshow -row 0",
-	"canvas .fnode.cshow -borderwidth 0 -height 2 -width 2",
+		".fnode.ppwr -in .fnode.fshow -row 0 -pady 3",
+	"canvas .fnode.cshow -borderwidth 0 -height 2 -width 2 -bg "+bgchrome,
 	".fnode.cshow create window 0 0 -window .fnode.fshow -anchor ne",
-	"grid .fnode.lshow -in .fnode.fshow -row 0 -column 7",
 
-#	".fnode.c create window 0 0 -window .fnode.fheading -anchor nw",
 	"grid .fnode.c -row 0 -column 1 -sticky nsew",
 	"grid .fnode.sbx -row 1 -column 1 -sticky ewn",
 	"grid .fnode.sby -row 0 -column 0 -sticky ns",
@@ -247,109 +255,108 @@ nodedispscr := array[] of {
 };
 
 ctlscr := array[] of {
-	"frame .fctl1 -borderwidth 1 -relief sunken",
-	"frame .fctl -borderwidth 1 -relief raised",
-	"frame .fctl.fb",
-	"frame .fctl.fb2",
-	"frame .fctl.fctl",
-
-#	"menu .mnodes"+font,
-#	".mnodes add command -command {send butchan invnodes} -label {Invert Selection}",
-#	".mnodes add separator",
-#	".mnodes add command -command {send butchan nodebutton include} -label {Include in Global Group}",
-#	".mnodes add command -command {send butchan nodebutton exclude} -label {Exclude from Global Group}",
-#	".mnodes add separator",
-#	".mnodes add command -command {send butchan nodebutton delnode} -label {Remove}",
-
-#	"button .fctl.fb.brefresh -command {send butchan refresh} -text {Refresh} -takefocus 0 "+font,
-	"checkbutton .fctl.fb.bauto -command {send butchan auto} -variable auto -text {auto} -takefocus 0 "+font,
-	
-#	"grid .fctl.fb.bgmenu -row 0 -column 0 -sticky wns",
-#	"grid .fctl.fb.brefresh -row 0 -column 2 -sticky wns",
-	"grid .fctl.fb.bauto -row 0 -column 4 -sticky w",
-
-	"grid .fctl.fb -row 0 -column 0 -padx 10 -pady 5 -sticky nw",
-#	"grid .fctl.fb2 -row 1 -column 0 -padx 10 -pady 5 -sticky nw",
-#	"grid .fctl.fctl -row 2 -column 0 -padx 10 -pady 5 -sticky nw",
+	"frame .fctl1 -borderwidth 1 -relief raised -bg "+bgheader,
+	"frame .fctl -bg "+bgheader,
+	"label .fctl.ltitle -text {Owen Node Monitor} -bg "+bgheader+" -fg "+fgaccent+fontb,
+	"button .fctl.binc -text {Include} -command {send butchan nodebutton include} -takefocus 0 -bg "+bgcard+fontsm,
+	"button .fctl.bexc -text {Exclude} -command {send butchan nodebutton exclude} -takefocus 0 -bg "+bgcard+fontsm,
+	"button .fctl.bdel -text {Remove} -command {send butchan nodebutton delnode} -takefocus 0 -bg "+bgcard+fontsm,
+	"button .fctl.bref -text {Refresh} -command {send butchan nodebutton refresh} -takefocus 0 -bg "+bgcard+fontsm,
+	"button .fctl.binv -text {Invert Sel} -command {send butchan invnodes} -takefocus 0 -bg "+bgcard+fontsm,
+	"checkbutton .fctl.bauto -command {send butchan auto} -variable auto -text {Auto-refresh} -bg "+bgheader+" -takefocus 0"+fontsm,
+	"checkbutton .fctl.bworkers -command {send butchan workersonly} -variable workersonly -text {Workers only} -bg "+bgheader+" -takefocus 0"+fontsm,
+	"pack .fctl.ltitle -side left -padx 8 -pady 4",
+	"pack .fctl.bref .fctl.binc .fctl.bexc .fctl.bdel .fctl.binv -side left -padx 3 -pady 4",
+	"pack .fctl.bauto .fctl.bworkers -side right -padx 6 -pady 4",
 	"pack .fctl -in .fctl1 -fill x",
 };
 
 infoscr := array[] of {
-	"frame .finfo1 -borderwidth 1 -relief sunken",
-	"frame .finfo -borderwidth 1 -relief raised",
-	"label .finfo.lnodeinfo -text {Node Information}"+fontb,
-	"label .finfo.llname -text {Name:}"+font,
-	"label .finfo.lname -text {} -width 0 -anchor w"+font,
-	"label .finfo.llostype -text {OS Type:}"+font,
-	"label .finfo.lostype -text {} -width 0 -anchor w"+font,
+	"frame .finfo1 -borderwidth 1 -relief sunken -bg "+bgcard,
+	"frame .finfo -bg "+bgcard,
+	"label .finfo.lnodeinfo -text {Node Information} -bg "+bgheader+" -fg "+fgaccent+" -anchor w"+fontbsm,
+	"label .finfo.llname -text {Name:} -bg "+bgcard+" -fg #5a6675"+fontsm,
+	"label .finfo.lname -text {-} -width 0 -anchor w -bg "+bgcard+fontbsm,
+	"label .finfo.llstatus -text {Status:} -bg "+bgcard+" -fg #5a6675"+fontsm,
+	"label .finfo.lstatus -text {-} -width 0 -anchor w -bg "+bgcard+fontsm,
+	"label .finfo.lladdr -text {Address:} -bg "+bgcard+" -fg #5a6675"+fontsm,
+	"label .finfo.laddr -text {-} -width 0 -anchor w -bg "+bgcard+fontsm,
+	"label .finfo.llostype -text {OS:} -bg "+bgcard+" -fg #5a6675"+fontsm,
+	"label .finfo.lostype -text {-} -width 0 -anchor w -bg "+bgcard+fontsm,
+	"label .finfo.llhw -text {CPU / Mem:} -bg "+bgcard+" -fg #5a6675"+fontsm,
+	"label .finfo.lhw -text {-} -width 0 -anchor w -bg "+bgcard+fontsm,
+	"label .finfo.lltasks -text {Tasks:} -bg "+bgcard+" -fg #5a6675"+fontsm,
+	"label .finfo.ltasks -text {-} -width 0 -anchor w -bg "+bgcard+fontsm,
+	"label .finfo.lljtypes -text {Job Types:} -bg "+bgcard+" -fg #5a6675"+fontsm,
+	"label .finfo.ljtypes -text {-} -width 160 -anchor w -bg "+bgcard+fontsm,
 
-	"grid .finfo.lnodeinfo -row 0 -column 0 -columnspan 2 -sticky w",
-	"grid .finfo.llname -row 1 -column 0 -sticky w",
-	"grid .finfo.lname -row 1 -column 1 -sticky ew",
-	"grid .finfo.llostype -row 2 -column 0 -sticky w",
-	"grid .finfo.lostype -row 2 -column 1 -sticky ew",
+	"grid .finfo.lnodeinfo -row 0 -column 0 -columnspan 2 -sticky ew -ipadx 4 -ipady 2",
+	"grid .finfo.llname -row 1 -column 0 -sticky w -padx 4 -pady 1",
+	"grid .finfo.lname -row 1 -column 1 -sticky ew -padx 4 -pady 1",
+	"grid .finfo.llstatus -row 2 -column 0 -sticky w -padx 4 -pady 1",
+	"grid .finfo.lstatus -row 2 -column 1 -sticky ew -padx 4 -pady 1",
+	"grid .finfo.lladdr -row 3 -column 0 -sticky w -padx 4 -pady 1",
+	"grid .finfo.laddr -row 3 -column 1 -sticky ew -padx 4 -pady 1",
+	"grid .finfo.llostype -row 4 -column 0 -sticky w -padx 4 -pady 1",
+	"grid .finfo.lostype -row 4 -column 1 -sticky ew -padx 4 -pady 1",
+	"grid .finfo.llhw -row 5 -column 0 -sticky w -padx 4 -pady 1",
+	"grid .finfo.lhw -row 5 -column 1 -sticky ew -padx 4 -pady 1",
+	"grid .finfo.lltasks -row 6 -column 0 -sticky w -padx 4 -pady 1",
+	"grid .finfo.ltasks -row 6 -column 1 -sticky ew -padx 4 -pady 1",
+	"grid .finfo.lljtypes -row 7 -column 0 -sticky nw -padx 4 -pady 1",
+	"grid .finfo.ljtypes -row 7 -column 1 -sticky ew -padx 4 -pady 1",
 	"grid columnconfigure .finfo 1 -weight 1",
 	"pack .finfo -in .finfo1 -fill both -expand 1",
 };
 
 timescr := array[] of {
-	"frame .ftime1 -borderwidth 1 -relief sunken",
-	"frame .ftime -borderwidth 1 -relief raised",
-	"label .ftime.ltimes -text {Time Schemes} -width 192 -anchor w"+fontb,
-	"choicebutton .ftime.cbtime -values {{Always On} {Evenings & Weekends}} -takefocus 0"+font,
+	"frame .ftime1 -borderwidth 1 -relief sunken -bg "+bgcard,
+	"frame .ftime -bg "+bgcard,
+	"label .ftime.ltimes -text {Operating Schedule} -width 220 -anchor w -bg "+bgheader+" -fg "+fgaccent+fontbsm,
+	"choicebutton .ftime.cbtime -values {{Always On} {Evenings & Weekends}} -takefocus 0"+fontsm,
 	"button .ftime.bapply -text {Apply} -command {send butchan applytimescheme} "+
-		"-takefocus 0 -width 80"+font,
-	"button .ftime.bedit -text { Edit } -command {send butchan edittimescheme} "+
-		"-takefocus 0 -width 80"+font,
+		"-takefocus 0 -width 80 -bg "+bgchrome+fontsm,
+	"button .ftime.bedit -text {Edit} -command {send butchan edittimescheme} "+
+		"-takefocus 0 -width 80 -bg "+bgchrome+fontsm,
 
-	"grid .ftime.ltimes -row 0 -column 0 -columnspan 2 -sticky w",
-	"grid .ftime.cbtime -row 1 -column 0 -columnspan 2 -sticky w",
-	"grid rowconfigure .ftime 2 -minsize 5",
-	"grid .ftime.bapply .ftime.bedit -row 3 -column 0",
-	"grid rowconfigure .ftime 4 -minsize 5",
+	"grid .ftime.ltimes -row 0 -column 0 -columnspan 2 -sticky ew -ipadx 4 -ipady 2",
+	"grid .ftime.cbtime -row 1 -column 0 -columnspan 2 -sticky ew -padx 6 -pady 4",
+	"grid .ftime.bapply .ftime.bedit -row 2 -column 0 -padx 6 -pady 4",
 	"pack .ftime -in .ftime1 -fill both -expand 1",
 };
 
 jobscr := array[] of {
-	"frame .fjob1 -borderwidth 1 -relief sunken",
-	"frame .fjob -borderwidth 1 -relief raised",
+	"frame .fjob1 -borderwidth 1 -relief sunken -bg "+bgcard,
+	"frame .fjob -bg "+bgcard,
 
-	"radiobutton .fjob.rball -text {Show all nodes} -variable allnodes -value 1 "+
-		"-command {send butchan allnodes} -takefocus 0"+font,
-	"radiobutton .fjob.rbopt -text {Show} -variable allnodes -value 0 "+
-		"-command {send butchan allnodes} -takefocus 0"+font,
+	"radiobutton .fjob.rball -text {Show all nodes} -variable allnodes -value 1 -bg "+bgcard+
+		" -command {send butchan allnodes} -takefocus 0"+fontsm,
+	"radiobutton .fjob.rbopt -text {Filter:} -variable allnodes -value 0 -bg "+bgcard+
+		" -command {send butchan allnodes} -takefocus 0"+fontsm,
 
-	"label .fjob.ljob -text {Job:} "+font,
 	"choicebutton .fjob.cbjob -command {send butchan selectjob} "+
-		"-values {} -variable jobindex -takefocus 0"+fontb,
+		"-values {} -variable jobindex -takefocus 0"+fontbsm,
 
-	"frame .fjob.fjobno",
-	"label .fjob.ljobno -text {Job Group}"+fontb,
+	"frame .fjob.fjobno -bg "+bgheader,
+	"label .fjob.ljobno -text {Job Group  } -bg "+bgheader+" -fg "+fgaccent+fontbsm,
 
 	"choicebutton .fjob.cbdisp -command {send butchan dispmode} "+
 		"-values {{group nodes} {non group nodes} "+
-		"{running nodes} {non running nodes}} -variable dispmode -takefocus 0"+font,
+		"{running nodes} {non running nodes}} -variable dispmode -takefocus 0"+fontsm,
 
-			
-	"button .fjob.bexl -text {Remove from group} -takefocus 0 "+
-		"-command {send butchan jobbutton exclude}" + font,
+	"button .fjob.bexl -text {Remove from group} -takefocus 0 -bg "+bgchrome+
+		" -command {send butchan jobbutton exclude}" + fontsm,
 
-	"button .fjob.binc -text {Add to group} -takefocus 0 "+
-		"-command {send butchan jobbutton include}"+ font,
+	"button .fjob.binc -text {Add to group} -takefocus 0 -bg "+bgchrome+
+		" -command {send butchan jobbutton include}"+ fontsm,
 
-	"grid .fjob.rball -row 1 -column 0 -columnspan 2 -sticky w",
-
-
-	"grid .fjob.fjobno -row 0 -column 0 -columnspan 2 -sticky w",
-	"grid .fjob.ljobno .fjob.cbjob -in .fjob.fjobno -row 0 -sticky w",
-
-	"grid .fjob.rbopt .fjob.cbdisp -row 2 -sticky w",
-
-	"grid rowconfigure .fjob 4 -minsize 5",
-	"grid .fjob.binc -row 5 -column 0 -columnspan 2",
-	"grid .fjob.bexl -row 6 -column 0 -columnspan 2",
-	"grid rowconfigure .fjob 7 -minsize 5",
-
+	"grid .fjob.fjobno -row 0 -column 0 -columnspan 2 -sticky ew -ipadx 4 -ipady 2",
+	"pack .fjob.ljobno .fjob.cbjob -in .fjob.fjobno -side left",
+	"grid .fjob.rball -row 1 -column 0 -columnspan 2 -sticky w -padx 4 -pady 2",
+	"grid .fjob.rbopt .fjob.cbdisp -row 2 -sticky w -padx 4 -pady 2",
+	"grid .fjob.binc -row 4 -column 0 -columnspan 2 -sticky ew -padx 8 -pady 2",
+	"grid .fjob.bexl -row 5 -column 0 -columnspan 2 -sticky ew -padx 8 -pady 4",
+	"grid columnconfigure .fjob 1 -weight 1",
 	"pack .fjob -in .fjob1 -fill both -expand 1",
 };
 
@@ -471,7 +478,7 @@ window(ctxt: ref Draw->Context)
 {
  	i: int;
 	C = Context.new();
-	(top, title) := tkclient->toplevel(ctxt, "", "Node Monitor", tkclient->Appl);
+	(top, title) := tkclient->toplevel(ctxt, "", "Owen Node Monitor", tkclient->Appl);
 	butchan := chan of string;
 	tk->namechan(top, butchan, "butchan");
 	scrollchan := chan of string;
@@ -499,10 +506,11 @@ window(ctxt: ref Draw->Context)
 	tkcmd(top, "variable dispmode "+string nGROUP);
 	tkcmd(top, "variable allnodes 1");
 	tkcmd(top, "variable auto 1");
+	tkcmd(top, "variable workersonly 1");
 	tkcmd(top, "variable invert 0");
 	tkcmd(top, "send butchan refresh");
 	tkcmd(top, "pack propagate . 0");
-	tkcmd(top, ". configure -width 750 -height 550");
+	tkcmd(top, ". configure -width 920 -height 580");
 	resize(top, C);
 	firsttime := 1;
 	tkclient->onscreen(top, nil);
@@ -708,6 +716,9 @@ main:
 		"auto" =>
 			auto := int tkcmd(top, "variable auto");
 			C.auto = auto * autowait;
+		"workersonly" =>
+			C.workersonly = int tkcmd(top, "variable workersonly");
+			shownodes(top, C);
 		"allnodes" =>
 			oldshow := C.showallnodes;
 			C.showallnodes = int tkcmd(top, "variable allnodes");
@@ -943,13 +954,44 @@ shownodeinfo(top: ref Tk->Toplevel, C: ref Context)
 	id := C.oneselected;
 
 	if (id == -1) {
-		tkcmd(top, ".finfo.lname configure -text {}");
-		tkcmd(top, ".finfo.lostype configure -text {}");
+		tkcmd(top, ".finfo.lname configure -text {-}");
+		tkcmd(top, ".finfo.lstatus configure -text {-} -fg black");
+		tkcmd(top, ".finfo.laddr configure -text {-}");
+		tkcmd(top, ".finfo.lostype configure -text {-}");
+		tkcmd(top, ".finfo.lhw configure -text {-}");
+		tkcmd(top, ".finfo.ltasks configure -text {-}");
+		tkcmd(top, ".finfo.ljtypes configure -text {-}");
 	}
 	else {
-		common->sort(C.ans[id].packages, C.lastsortmode[PACKAGES], C.invsortmode[PACKAGES]);
-		tkcmd(top, ".finfo.lname configure -text {"+C.ans[id].name+"}");
-		tkcmd(top, ".finfo.lostype configure -text {"+C.ans[id].ostype+"}");
+		ns := C.ans[id];
+		common->sort(ns.packages, C.lastsortmode[PACKAGES], C.invsortmode[PACKAGES]);
+		tkcmd(top, ".finfo.lname configure -text {"+ns.name+"}");
+		st := "Offline";
+		stcol := "#b06000";
+		if (ns.blacklisted) {
+			st = "Blacklisted";
+			stcol = "#cc2222";
+		} else if (ns.connections > 0) {
+			if (ns.inglobal) {
+				st = "Online";
+				stcol = "#117a37";
+			} else {
+				st = "Online (Excluded)";
+				stcol = "#b06000";
+			}
+		}
+		tkcmd(top, ".finfo.lstatus configure -text {"+st+"} -fg "+stcol);
+		tkcmd(top, ".finfo.laddr configure -text {"+ns.address+"}");
+		osstr := ns.ostype;
+		if (ns.osrelease != nil)
+			osstr += " " + ns.osrelease;
+		tkcmd(top, ".finfo.lostype configure -text {"+osstr+"}");
+		tkcmd(top, ".finfo.lhw configure -text {"+formatcpu(ns.cpu, ns.ncpu)+" / "+formatmem(ns.mem)+"}");
+		tkcmd(top, ".finfo.ltasks configure -text {"+string ns.completedtasks+" ok, "+string ns.failedtasks+" failed}");
+		jt := ns.jobtypes;
+		if (jt == nil)
+			jt = "(none)";
+		tkcmd(top, ".finfo.ljtypes configure -text {"+jt+"}");
 	}
 	updatepackagelist(top, C);
 }
@@ -999,7 +1041,7 @@ selectnode(top: ref Tk->Toplevel, C: ref Context, id0, id1: int)
 		if (i < tkid0 || i > tkid1)
 			cmp = 1;
 		if (C.ans[id].selected == cmp)
-			selectrow(top, C, C.ans[i].show, i, w);
+			selectrow(top, C, C.ans[id].show, i, w);
 		else
 			selectrow(top, C, 0, i, w);
 		id++;
@@ -1111,6 +1153,15 @@ shownodes(top: ref Tk->Toplevel, C: ref Context)
 		C.visible = visible;				
 
 	}
+	if (C.workersonly) {
+		visible := 0;
+		for (i := 0; i < len C.ans; i++) {
+			if (C.ans[i].show && C.ans[i].jobtypes == nil && C.ans[i].completedtasks == 0 && C.ans[i].cpu < 0)
+				C.ans[i].show = 0;
+			visible += C.ans[i].show;
+		}
+		C.visible = visible;
+	}
 	common->sort(C.ans, C.lastsortmode[NODES], C.invsortmode[NODES]);
 	updatenodeswin(top, C);
 }
@@ -1125,7 +1176,7 @@ Context.new(): ref Context
 	dummy: array of int = nil;
 	aminsize = array[NSORTS] of { * => dummy };
 	return ref Context(nil, lastsort, invsort, 
-				nGROUP, 0, -1, -1, aminsize, 
+				nGROUP, 0, -1, 1, 1, aminsize, 
 				-1, autowait, 0, 0, 0, -1, 0,
 				nil, nil, nil, PowerStat (0,0,0));
 }
@@ -1157,6 +1208,8 @@ NodeStatus.cmp(a1, a2: ref NodeStatus, sortkey: int): int
 		return sortnodename(a1, a2);
 	nIP =>
 		cmp = sortip(a1, a2);
+	nOS =>
+		cmp = sortstring(a1.ostype, a2.ostype);
 	nCPU =>
 		cmp = common->sortint(a1.cpu * a1.ncpu, a2.cpu * a2.ncpu);
 		if (cmp == EQ)
@@ -1287,6 +1340,7 @@ readnodestatus(C: ref Context, auto: int): int
 			C.ans[k].connections = int v[NCONS].text();
 			C.ans[k].lastcon = daytime->now() - int (big v[DOWNTIME].text()/big 1000);
 			C.ans[k].completedtasks = int v[NCOMPLETED].text();
+			C.ans[k].failedtasks = int v[NFAILED].text();
 			C.ans[k].blacklisted = int v[BLACKLISTED].text();
 			C.ans[k].timescheme = v[TIMES].text();
 			if (v[DOWNTIME].text() == "never")
@@ -1306,11 +1360,14 @@ readnodestatus(C: ref Context, auto: int): int
 				int v[NCONS].text(),
 				daytime->now() - int (big v[DOWNTIME].text()/big 1000),
 				int v[NCOMPLETED].text(),
+				int v[NFAILED].text(),
 				1,
 				1,
 				int v[BLACKLISTED].text(),
 				0,
 				"Unknown",
+				nil,
+				nil,
 				v[TIMES].text(),
 				nil,
 				array[len packages] of string,
@@ -1359,11 +1416,18 @@ readnodestatus(C: ref Context, auto: int): int
 					ns.packagever[i] = getversion(version);
 			}
 			packagelist: list of (string, string) = nil;
+			jtypes := "";
 			for (i = 0; i < len attrs; i ++) {
 				a := attrs[i].t0;
 				if (len a > 8 && a[0:8] == "version_")
 					packagelist = (a[8:], attrs[i].t1[:8]) :: packagelist;
+				else if (len a >= 7 && a[0:7] == "jobtype") {
+					if (jtypes != nil)
+						jtypes += ", ";
+					jtypes += attrs[i].t1;
+				}
 			}
+			ns.jobtypes = jtypes;
 			ns.packages = array[len packagelist] of ref Package;
 			for (i = 0; i < len ns.packages; i++) {
 				ns.packages[i] = ref Package((hd packagelist).t0, (hd packagelist).t1);
@@ -1372,6 +1436,7 @@ readnodestatus(C: ref Context, auto: int): int
 			ns.ostype = getattrval(attrs, "ostype");
 			if (ns.ostype == nil)
 				ns.ostype = "Unknown";
+			ns.osrelease = getattrval(attrs, "osrelease");
 			
 			if (SortName.getindex(anames, ns.name) != -1)
 				ns.selected = 1;
@@ -1539,6 +1604,7 @@ updatenodeswin(top: ref Tk->Toplevel, C: ref Context)
 			tkcmd(top, ".nodellcon"+si+" configure -text {}");
 			tkcmd(top, ".nodelname"+si+" configure -text {}");
 			tkcmd(top, ".nodelip"+si+" configure -text {}");
+			tkcmd(top, ".nodelos"+si+" configure -text {}");
 			tkcmd(top, ".nodelcpu"+si+" configure -text {}");
 			tkcmd(top, ".nodelmem"+si+" configure -text {}");
 			tkcmd(top, ".nodeltasks"+si+" configure -text {}");
@@ -1576,7 +1642,8 @@ updatenodeswin(top: ref Tk->Toplevel, C: ref Context)
 				}
 			}
 			tkcmd(top, ".nodelname"+si+" configure -text {"+C.ans[i].name+"}"+fgcol);
-			tkcmd(top, ".nodelip"+si+" configure -text {"+C.ans[i].address+"}"+fgcol);
+			tkcmd(top, ".nodelip"+si+" configure -text {"+common->stripport(C.ans[i].address)+"}"+fgcol);
+			tkcmd(top, ".nodelos"+si+" configure -text {"+C.ans[i].ostype+"}"+fgcol);
 			tkcmd(top, ".nodelcpu"+si+" configure -text {"+
 				formatcpu(C.ans[i].cpu, C.ans[i].ncpu)+"}"+fgcol);
 			tkcmd(top, ".nodelmem"+si+" configure -text {"+
@@ -1614,9 +1681,9 @@ updatenodeswin(top: ref Tk->Toplevel, C: ref Context)
 	
 	# Ignore:	1st col (never changes width)
 	#		Last col (nothing follows it)
-	#		Jobs col (no 6) in case we end up with loads of jobs in a column by mistake
+	#		Jobs col (no 7) in case we end up with loads of jobs in a column by mistake
 	for (i = 1; i < len nodewidgets - 1; i++) {
-		if (i == 6)
+		if (i == 7)
 			continue;
 		colminsize[i] = common->max(colminsize[i], 
 						int tkcmd(top, ".fnodes.fcol"+string i+" cget -width"));
@@ -1624,8 +1691,12 @@ updatenodeswin(top: ref Tk->Toplevel, C: ref Context)
 			string (colminsize[i] - 2));
 	}
 
+	online := 0;
+	for (i = 0; i < len C.ans; i++)
+		if (C.ans[i].show && C.ans[i].connections > 0)
+			online++;
 	tkcmd(top, ".fnode.lshow configure -text {"+
-		"   ("+string C.visible+"/"+string len C.ans+" nodes)}");
+		"  Online: "+string online+"/"+string C.visible+" nodes  |  }");
 
 #	common->doheading(top, ".fnodes", ".fnode", ".fnode.fheading", 0);
 
@@ -1678,18 +1749,20 @@ resize(top: ref Tk->Toplevel, C: ref Context)
 		for (i := 1 + C.maxnodesppage; i <= C.nodesppage; i++) {
 			si := string i;
 			tkcmd(top, "frame .fselectnode"+si+
-				" -bg blue*0.25 -height 20 -width 200");
+				" -bg "+bgselovl+" -height 20 -width 200");
 			tkcmd(top, "label .nodelimg"+si+" -bg white -height 20");
 			tkcmd(top, "label .nodellcon"+si+font+" -bg white -height 20");
 			tkcmd(top, "label .nodelname"+si+font+" -bg white -height 20");
 			tkcmd(top, "label .nodelip"+si+font+" -bg white -height 20");
+			tkcmd(top, "label .nodelos"+si+font+" -bg white -height 20");
 			tkcmd(top, "label .nodelcpu"+si+font+" -bg white -height 20");
 			tkcmd(top, "label .nodelmem"+si+font+" -bg white -height 20");
 			tkcmd(top, "label .nodeltasks"+si+font+" -bg white -height 20");
 			tkcmd(top, "label .nodeltime"+si+font+" -bg white -height 20");
 			tkcmd(top, "frame .nodeftasks"+si+" -bg white");
 			for (pv := 0; pv < len packages; pv ++)
-				tkcmd(top, "label .nodelver"+string pv+"_"+si+font+" -bg white -height 20");				for (j := 0; j < len nodewidgets; j++)
+				tkcmd(top, "label .nodelver"+string pv+"_"+si+font+" -bg white -height 20");
+			for (j := 0; j < len nodewidgets; j++)
 				tkcmd(top, "pack "+nodewidgets[j]+si+" -in .fnodes.fcol"+string j+
 					" -side top -anchor w");
 		}
@@ -1701,25 +1774,13 @@ resize(top: ref Tk->Toplevel, C: ref Context)
 
 drawscreen(top: ref Tk->Toplevel)
 {
-	i: int;
 	loadicons(top);
 	tkcmds(top, mainscr);
 	tkcmds(top, ctlscr);
 	tkcmds(top, infoscr);
 	tkcmds(top, timescr);
 	tkcmds(top, jobscr);
-	tkcmd(top, ".fjob.binc configure -width " + tkcmd(top, ".fjob.bexl cget -width"));
 
-	col := 0;
-	for (i = 0; i < len nodectlicons; i++) {
-		sc := string col;
-		tkcmd(top, "button .fctl.fb.b"+sc+" -takefocus 0"+
-			" -command {send butchan nodebutton "+
-			nodectlicons[i]+"} -image "+nodectlicons[i]);
-		tkcmd(top, "grid .fctl.fb.b"+sc+" -sticky w -row 0 -column "+sc);
-		col++;
-	}
-	tkcmd(top, "grid columnconfigure .fctl.fb "+string (col - 2)+" -minsize 40");
 	tkcmds(top, nodedispscr);
 	tkcmd(top, ".fnode.cshow configure -height "+
 		tkcmd(top, ".fnode.fshow cget -height"));
@@ -1730,50 +1791,29 @@ drawscreen(top: ref Tk->Toplevel)
 		tkcmd(top, "grid .fnodes.fcol"+string j+
 			" -sticky nw -row 0 -column "+string j);
 		tkcmd(top, "button .fnodes.fcol"+string j+".bheading -takefocus 0 "+
-			"-borderwidth 1 -text {"+nodeheadings[j]+"} -anchor w -height 20 "+
-			"-command {send butchan sort "+string NODES+" "+string j +"}"+font);
+			"-borderwidth 1 -bg "+bgheader+" -fg "+fgaccent+" -text {"+nodeheadings[j]+"} -anchor w -height 22 "+
+			"-command {send butchan sort "+string NODES+" "+string j +"}"+fontbsm);
 		tkcmd(top, "pack .fnodes.fcol"+string j+".bheading -in .fnodes.fcol"+string j+
 					" -side top -fill x -expand 1");
 	}
 	tkcmd(top, ".fnodes.fcol0.bheading configure -image pcicon -anchor center");
 	headingheight = 2 + int tkcmd(top, ".fnodes.fcol0.bheading cget -height");
 
-#	headings: list of (string, string) = nil;
-#	for (pv := len packages - 1; pv >= 0; pv--) {
-#		name := packages[pv] + " Version";
-#		name[0] += 'A' - 'a';
-#		headings = (name, nil) :: headings;
-#	}
-#	headings = ("Online","pcicon") :: ("Name", nil) :: ("IP Address", nil) :: ("Cpu", nil) ::
-#				("Mem", nil) :: ("Tasks", nil) :: ("Jobs", nil) :: ("Time Scheme", nil) ::
-#				("Last Connected", nil) :: headings;
-#	common->makeheadings(top, 0, NODES, ".fnode.fheading",  headings);
-
-	common->makescrollbox(top, PACKAGES, ".finfo.fdisp", 170, 100,
-				  "-bg white -borderwidth 2", ("Package", nil) :: ("Version", nil) :: nil);
+	common->makescrollbox(top, PACKAGES, ".finfo.fdisp", 200, 90,
+				  "-bg white -borderwidth 1", ("Package", nil) :: ("Version", nil) :: nil);
 	tkcmd(top, "grid rowconfigure .finfo.fdisp 1 -weight 1");
-	# tkcmd(top, "grid columnconfigure .finfo.fdisp 1 -weight 1");
-	tkcmd(top, "grid .finfo.fdisp -row 4 -column 0 -columnspan 2 -sticky nsew -pady 5");
+	tkcmd(top, "grid .finfo.fdisp -row 8 -column 0 -columnspan 2 -sticky nsew -padx 4 -pady 4");
 
-	tkcmd(top, "frame .f.fright");
-	tkcmd(top, "pack .fctl1 -in .f.fright -side top -fill x");
-	tkcmd(top, "pack .fjob1 -in .f.fright -side top -fill x -pady 10");
+	tkcmd(top, "frame .f.fright -bg "+bgchrome);
 	tkcmd(top, "pack .finfo1 -in .f.fright -side top -fill x");
-	tkcmd(top, "pack .ftime1 -in .f.fright -side top -fill x -pady 10");
-	
-	tkcmd(top, "pack .fnode -in .f -padx 10 -pady 10 -fill both -expand 1 -side left");
-	tkcmd(top, "pack .f.fright -padx 10 -pady 10 -fill y -expand 0 -side left");
+	tkcmd(top, "pack .fjob1 -in .f.fright -side top -fill x -pady 6");
+	tkcmd(top, "pack .ftime1 -in .f.fright -side top -fill x");
 
-#	hctl := int tkcmd(top, ".fctl cget -height");
-#	h := int tkcmd(top, ".f cget -height");
-#
-#	wt := int tkcmd(top, ". cget -width");
-#	ht := int tkcmd(top, ". cget -height");
-#	w := int tkcmd(top, ".f cget -width");
-#	h = int tkcmd(top, ".f cget -height");
-#	diffx = wt - w;
-#	diffy = ht - h;
-	
+	tkcmd(top, "pack .fctl1 -in .f -side top -fill x");
+	tkcmd(top, "pack .fbody -in .f -side top -fill both -expand 1");
+	tkcmd(top, "pack .fnode -in .fbody -padx 8 -pady 8 -fill both -expand 1 -side left");
+	tkcmd(top, "pack .f.fright -in .fbody -padx 8 -pady 8 -fill y -expand 0 -side left");
+
 	gettimeschemes(top);
 }
 
@@ -1811,11 +1851,13 @@ getjobnumbers(top: ref Tk->Toplevel, C: ref Context)
 	(dirs, nil) := readdir->init(adminpath, readdir->NAME | readdir->COMPACT);
 	jobs := "";
 	index := 0;
+	jidx := 0;
 	for (i := 0; i < len dirs; i++) {
 		if (isnumber(dirs[i].name[0])) {
 			if (int dirs[i].name == C.selectedjob)
-				index = i;
+				index = jidx;
 			jobs += " {"+dirs[i].name+"}";
+			jidx++;
 		}
 	}
 	tkcmd(top, ".fjob.cbjob configure -values {"+jobs+"}");

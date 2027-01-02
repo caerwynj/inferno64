@@ -29,9 +29,11 @@ Xccgen: module {
 
 dlxfile: string;
 resultfile: string;
+workresultfile: string;
 splitfile: string;
 depth := 1;
 resultf: ref Iobuf;
+workresultf: ref Iobuf;
 tasks: array of string;
 ntasks := 0;
 nstarted := 0;
@@ -59,6 +61,7 @@ init(root, work: string, state: string, kick: chan of int, argv: list of string)
 	USAGE: con "xccgen [-kv] [-d depth] [-o resultfile] dlxfile [jobtype]";
 
 	params := TGsimple->Defaultparams;
+	params.keepall = 1;
 	while((opt := arg->opt()) != 0) {
 		case opt {
 		'k' =>
@@ -86,8 +89,9 @@ init(root, work: string, state: string, kick: chan of int, argv: list of string)
 	argv = tl argv;
 	if(argv == nil)
 		argv = "xcc" :: nil;
+	workresultfile = work + "/solutions.txt";
 	if(resultfile == nil)
-		resultfile = dlxfile + ".solutions";
+		resultfile = workresultfile;
 	splitfile = work + "/xcc_splits.txt";
 	return tgsimple->init(params, argv, root, work, state, kick, gen);
 }
@@ -103,6 +107,8 @@ load_splits(path: string): (array of string, string)
 		while(len ln > 0 && (ln[len ln - 1] == '\n' || ln[len ln - 1] == '\r'))
 			ln = ln[:len ln - 1];
 		if(ln == "" || ln[0] == '#')
+			continue;
+		if(ln != "NONE" && (ln[0] < '0' || ln[0] > '9'))
 			continue;
 		lines = ln :: lines;
 		cnt++;
@@ -133,6 +139,13 @@ simpleinit(nil, nil, state: string): (int, string)
 			return (-1, sprint("cannot create %q: %r", resultfile));
 		resultf.puts(sprint("# XCC solutions for %s (depth=%d)\n", dlxfile, depth));
 		resultf.flush();
+		if(workresultfile != resultfile) {
+			workresultf = bufio->create(workresultfile, Sys->OWRITE, 8r666);
+			if(workresultf != nil) {
+				workresultf.puts(sprint("# XCC solutions for %s (depth=%d)\n", dlxfile, depth));
+				workresultf.flush();
+			}
+		}
 	} else {
 		(nil, toks) := sys->tokenize(state, " ");
 		if(toks != nil) {
@@ -144,6 +157,11 @@ simpleinit(nil, nil, state: string): (int, string)
 		if(resultf == nil)
 			return (-1, sprint("cannot reopen %q: %r", resultfile));
 		resultf.seek(big 0, Sys->SEEKEND);
+		if(workresultfile != resultfile) {
+			workresultf = bufio->open(workresultfile, Sys->OWRITE);
+			if(workresultf != nil)
+				workresultf.seek(big 0, Sys->SEEKEND);
+		}
 	}
 	(arr, serr) := load_splits(splitfile);
 	if(serr != nil)
@@ -167,7 +185,11 @@ get(fd: ref Sys->FD): int
 	d := array of byte rec;
 	if(sys->write(fd, d, len d) != len d)
 		return -1;
-	return idx;
+	stat := Sys->nulldir;
+	stat.name = "param";
+	if(sys->fwstat(fd, stat) == -1)
+		return -1;
+	return 0;
 }
 
 verify(nil: int, nil: ref Sys->FD): string
@@ -181,19 +203,30 @@ put(n: int, fd: ref Sys->FD)
 	if(bio == nil)
 		return;
 	while((ln := bio.gets('\n')) != nil) {
-		resultf.puts(sprint("[task %d] %s", n, ln));
+		out := sprint("[task %d] %s", n, ln);
+		resultf.puts(out);
+		if(workresultf != nil)
+			workresultf.puts(out);
 		if(len ln >= 4 && ln[:4] == "SOL:")
 			nsolutions++;
 	}
 	resultf.flush();
+	if(workresultf != nil)
+		workresultf.flush();
 }
 
 complete()
 {
+	summary := sprint("# COMPLETE tasks=%d solutions=%d\n", ntasks, nsolutions);
 	if(resultf != nil) {
-		resultf.puts(sprint("# COMPLETE tasks=%d solutions=%d\n", ntasks, nsolutions));
+		resultf.puts(summary);
 		resultf.close();
 		resultf = nil;
+	}
+	if(workresultf != nil) {
+		workresultf.puts(summary);
+		workresultf.close();
+		workresultf = nil;
 	}
 }
 
@@ -202,6 +235,10 @@ quit()
 	if(resultf != nil) {
 		resultf.close();
 		resultf = nil;
+	}
+	if(workresultf != nil) {
+		workresultf.close();
+		workresultf = nil;
 	}
 }
 

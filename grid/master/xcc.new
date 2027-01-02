@@ -1,5 +1,4 @@
-jobconfig: xcc
-cmd: xccgen
-	-d	"Split depth"	1
-	-o	"Output solutions file"	/tmp/xcc.solutions
-	file	"DLX problem file"	/appl/taocp/ex1.dlx
+jobconfig: XCC
+cmd: xcc
+int	'Split depth'	1 '-d'	1	6
+path	'DLX problem file'	0 ''	/appl/taocp	dlx

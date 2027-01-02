@@ -51,20 +51,35 @@ EQ: con Common->EQ;
 GT: con Common->GT;
 
 
-jJOBNO, jSTATUS, jQPOS: con iota;
+jJOBNO, jCMDNAME, jSTATUS, jTASKS: con iota;
 
 jNAME, jCMD, jPRE: con iota;
 INT, STRING, PATH: con iota;
-NILJOBSTATUS: con JobStatus (-1, -1, nil, nil, nil, 0, 0);
+NILJOBSTATUS: con JobStatus (-1, -1, nil, nil, nil, nil, nil, 0, 0, nil, 0, 0);
+
+RES_FILES, RES_SUMMARY, RES_LOG, RES_NODES: con iota;
+MAXPREVIEW: con 131072;
 
 JOBS, NSORTS: con iota;
 
-VJjobno, VJargv, VJstatus, VJprereq: con iota;
+VJjobno, VJargv, VJstatus, VJprereq, VJncomplete, VJntotal: con iota;
 jobsfmtspec := array[] of {
 	VJjobno => Fmtspec("id", nil),
 	VJargv => Fmtspec("argv", nil),
 	VJstatus => Fmtspec("status", nil),
 	VJprereq => Fmtspec("prereq", nil),
+	VJncomplete => Fmtspec("ncomplete", nil),
+	VJntotal => Fmtspec("ntotal", nil),
+};
+
+CN_NCONS, CN_NCOMP, CN_ATTRS: con iota;
+clusternodespec := array[] of {
+	CN_NCONS => Fmtspec("nconnected", nil),
+	CN_NCOMP => Fmtspec("ncompleted", nil),
+	CN_ATTRS => Fmtspec("attrs", array[] of {
+		Fmtspec("attr", nil),
+		Fmtspec("val", nil),
+	}),
 };
 
 TOTAL, COMPLETE, WAITING, RUNNING, FAILED, TASKTIME, NSTATS: con iota;
@@ -78,11 +93,21 @@ monitorfmtspec := array[] of {
 
 jobfmt: Fmtfile;
 monitorfmt: Fmtfile;
+clusterfmt: Fmtfile;
 
 font: con Common->font;
 fontb: con Common->fontb;
+fontsm: con Common->fontsm;
+fontbsm: con Common->fontbsm;
+fontcw: con Common->fontcw;
 nobg: con Common->nobg;
-adminpath: con Common->adminpath; 
+bgchrome: con Common->bgchrome;
+bgcard: con Common->bgcard;
+bgheader: con Common->bgheader;
+bgsel: con Common->bgsel;
+bgselovl: con Common->bgselovl;
+fgaccent: con Common->fgaccent;
+adminpath: con Common->adminpath;
 
 
 jobconfigpath: list of string;
@@ -96,10 +121,18 @@ autowait := 10;
 
 JobStatus: adt {
 	jobno, qpos: int;
+	jobid, shortcmd, outfile: string;
 	args, status: string;
+	ncomplete, ntotal: int;
 	taskstats: array of int;
 	starttime, selected: int;
 	cmp: fn (a1, a2: ref JobStatus, sortkey: int): int;
+};
+
+ResEntry: adt {
+	label, path: string;
+	isdir: int;
+	size: big;
 };
 
 JobConfig: adt {
@@ -132,6 +165,9 @@ Context: adt {
 	readerpid, jobsver: int;
 	jobstag, jobbindtag, jobselecttag: string;
 	jobconfig: array of ref JobConfig;
+	resmode: int;
+	resroot, resdir, resfile: string;
+	resentries: array of ref ResEntry;
 	new: fn (): ref Context;
 };
 
@@ -160,8 +196,9 @@ jobcol := array[] of {
 };
 
 mainscr := array[] of {
-	"frame .f",
-	"frame .fjob -relief raised",
+	"frame .f -bg "+bgchrome,
+	"frame .fbody -bg "+bgchrome,
+	"frame .fjob -relief sunken -borderwidth 1 -bg "+bgcard,
 	"pack .f -fill both -expand 1",
 };
 
@@ -183,81 +220,134 @@ reconnectscr := array[] of {
 };
 
 ctlscr := array[] of {
-	"frame .fctl1 -borderwidth 1 -relief sunken",
-	"frame .fctl -borderwidth 1 -relief raised",
-	"frame .fctl.fb",
-	"frame .fctl.fb2",
-	"frame .fctl.fctl",
-	"menu .mnew"+font,
-
-	"menubutton .fctl.fb.bjmenu -menu .mnew -text {New} -borderwidth 2 -relief raised "+font,
-#	"button .fctl.fb.brefresh -command {send butchan refresh} -text {Refresh} -takefocus 0 "+font,
-	"grid .fctl.fb.bjmenu -row 0 -column 0 -sticky wns",
-#	"grid .fctl.fb.brefresh -row 0 -column 1 -sticky wns",
-
-	"grid .fctl.fb -row 0 -column 0 -padx 10 -pady 5 -sticky nw",
+	"frame .fctl1 -borderwidth 1 -relief raised -bg "+bgheader,
+	"frame .fctl -bg "+bgheader,
+	"menu .mnew"+fontsm,
+	"label .fctl.ltitle -text {Owen Scheduler} -bg "+bgheader+" -fg "+fgaccent+fontb,
+	"menubutton .fctl.bjmenu -menu .mnew -text {New Job} -borderwidth 1 -relief raised -bg "+bgcard+fontsm,
+	"button .fctl.bref -text {Refresh} -command {send butchan refresh} -takefocus 0 -bg "+bgcard+fontsm,
+	"button .fctl.bgo -text {Start} -command {send butchan jobbutton go} -takefocus 0 -bg "+bgcard+fontsm,
+	"button .fctl.bstop -text {Stop} -command {send butchan jobbutton stop} -takefocus 0 -bg "+bgcard+fontsm,
+	"button .fctl.bdel -text {Delete} -command {send butchan jobbutton del} -takefocus 0 -bg "+bgcard+fontsm,
+	"button .fctl.bpup -text {Up} -command {send butchan jobbutton pup} -takefocus 0 -bg "+bgcard+fontsm,
+	"button .fctl.bpdown -text {Down} -command {send butchan jobbutton pdown} -takefocus 0 -bg "+bgcard+fontsm,
+	"label .fctl.lcluster -text {Cluster: ...} -bg "+bgheader+" -fg "+fgaccent+fontsm,
+	"pack .fctl.ltitle -side left -padx 8 -pady 4",
+	"pack .fctl.bjmenu .fctl.bref .fctl.bgo .fctl.bstop .fctl.bdel .fctl.bpup .fctl.bpdown -side left -padx 2 -pady 4",
+	"pack .fctl.lcluster -side right -padx 8 -pady 4",
 	"pack .fctl -in .fctl1 -fill x",
 };
 
 jobdatascr := array[] of {
-	"frame .fjobdata1 -borderwidth 1 -relief sunken",
-	"frame .fjobdata -borderwidth 1 -relief raised",
-	"label .fjobdata.ljobinfo -text {Job Information} "+fontb,
+	"frame .fjobdata1 -borderwidth 1 -relief sunken -bg "+bgcard,
+	"frame .fjobdata -bg "+bgcard,
+	"label .fjobdata.ljobinfo -text {Job Information} -bg "+bgheader+" -fg "+fgaccent+" -anchor w"+fontbsm,
+	"label .fjobdata.ljobid -text {} -bg "+bgheader+" -fg #5a6675 -anchor e"+fontsm,
 
-	"label .fjobdata.lfinished -text {Completed:} "+font,
-	"label .fjobdata.lprocessing -text {Processing:} "+font,
-	"label .fjobdata.lwaiting -text {Remaining:} "+font,
-	"label .fjobdata.lfailed -text {Failed:} "+font,
-	"label .fjobdata.ltotal -text {Tasks:} "+font,
-	"label .fjobdata.lelapsed -text {Elapsed:} "+font,
-	"label .fjobdata.lpredicted -text {Predicted:} "+font,
-	"label .fjobdata.ltelapsed -text { } -anchor w "+font,
-	"label .fjobdata.ltpredicted -text { } -anchor w "+font,
+	"label .fjobdata.lfinished -text {Completed:} -bg "+bgcard+fontsm,
+	"label .fjobdata.lprocessing -text {Processing:} -bg "+bgcard+fontsm,
+	"label .fjobdata.lwaiting -text {Remaining:} -bg "+bgcard+fontsm,
+	"label .fjobdata.lfailed -text {Failed:} -bg "+bgcard+fontsm,
+	"label .fjobdata.ltotal -text {Tasks:} -bg "+bgcard+fontsm,
+	"label .fjobdata.lelapsed -text {Elapsed:} -bg "+bgcard+fontsm,
+	"label .fjobdata.lpredicted -text {Predicted:} -bg "+bgcard+fontsm,
+	"label .fjobdata.ltelapsed -text { } -anchor w -bg "+bgcard+fontsm,
+	"label .fjobdata.ltpredicted -text { } -anchor w -bg "+bgcard+fontsm,
 	"panel .fjobdata.p0",
 	"panel .fjobdata.p1",
 	"panel .fjobdata.p2",
 	"panel .fjobdata.p3",
-	"label .fjobdata.lt -font /fonts/charon/plain.small.font -text {0} -anchor w",
-	"label .fjobdata.ln0 -font /fonts/charon/plain.small.font -text {0 (0%)} -anchor w",
-	"label .fjobdata.ln1 -font /fonts/charon/plain.small.font -text {0 (0%)} -anchor w",
-	"label .fjobdata.ln2 -font /fonts/charon/plain.small.font -text {0 (0%)} -anchor w",
-	"label .fjobdata.ln3 -font /fonts/charon/plain.small.font -text {0 (0%)} -anchor w",
-	"frame .fjobdata.fb",
+	"label .fjobdata.lt -bg "+bgcard+" -font /fonts/charon/plain.small.font -text {0} -anchor w",
+	"label .fjobdata.ln0 -bg "+bgcard+" -font /fonts/charon/plain.small.font -text {0 (0%)} -anchor w",
+	"label .fjobdata.ln1 -bg "+bgcard+" -font /fonts/charon/plain.small.font -text {0 (0%)} -anchor w",
+	"label .fjobdata.ln2 -bg "+bgcard+" -font /fonts/charon/plain.small.font -text {0 (0%)} -anchor w",
+	"label .fjobdata.ln3 -bg "+bgcard+" -font /fonts/charon/plain.small.font -text {0 (0%)} -anchor w",
+	"frame .fjobdata.fb -bg "+bgcard,
 	"button .fjobdata.fb.bview -command {send butchan tasksview} -image nos -takefocus 0",
 
-	"frame .fjobdata.farg",
-	"label .fjobdata.farg.ldesc -text {Description} "+font,
+	"frame .fjobdata.farg -bg "+bgcard,
+	"label .fjobdata.farg.ldesc -text {Description / Parameters} -bg "+bgcard+" -fg #5a6675"+fontsm,
 	"scrollbar .fjobdata.farg.sb -command {.fjobdata.farg.t yview}",
-	"text .fjobdata.farg.t -yscrollcommand {.fjobdata.farg.sb set} -wrap word" +
-		" -height 50 -width 218 -borderwidth 1 -state disabled "+font,
-	"canvas .fjobdata.farg.c -height 52 -width 220 -borderwidth 0",
+	"text .fjobdata.farg.t -yscrollcommand {.fjobdata.farg.sb set} -wrap word -bg white" +
+		" -height 54 -width 260 -borderwidth 1 -state disabled "+fontsm,
+	"canvas .fjobdata.farg.c -height 56 -width 262 -borderwidth 0 -bg white",
 	"grid .fjobdata.farg.ldesc -column 0 -row 0 -columnspan 2 -sticky w",
 	"grid .fjobdata.farg.sb -column 0 -row 1 -sticky nsw",
 	"grid .fjobdata.farg.c -column 1 -row 1 -sticky w",
 	".fjobdata.farg.c create window 0 0 -window .fjobdata.farg.t -anchor nw",
 	
-	"grid .fjobdata.ljobinfo -column 0 -row 0 -columnspan 2 -sticky w",
-	"grid .fjobdata.farg -column 0 -row 1 -columnspan 2 -sticky w",
-	"grid .fjobdata.ltotal -column 0 -row 4 -sticky w",
-	"grid .fjobdata.lfinished -column 0 -row 5 -sticky w",
+	"grid .fjobdata.ljobinfo -column 0 -row 0 -sticky ew -ipadx 4 -ipady 2",
+	"grid .fjobdata.ljobid -column 1 -row 0 -sticky ew -ipadx 4 -ipady 2",
+	"grid .fjobdata.farg -column 0 -row 1 -columnspan 2 -sticky w -padx 4 -pady 2",
+	"grid .fjobdata.ltotal -column 0 -row 4 -sticky w -padx 4",
+	"grid .fjobdata.lfinished -column 0 -row 5 -sticky w -padx 4",
 	"grid .fjobdata.lt -column 1 -row 4 -sticky ew",
-	"grid .fjobdata.p0 -column 1 -row 5 -padx 2 -sticky ew",
-	"grid .fjobdata.p1 -column 1 -row 6 -padx 2 -sticky ew",
+	"grid .fjobdata.p0 -column 1 -row 5 -padx 2 -sticky w",
+	"grid .fjobdata.p1 -column 1 -row 6 -padx 2 -sticky w",
 	"grid .fjobdata.ln2 -column 1 -row 7 -sticky ew",
 	"grid .fjobdata.ln3 -column 1 -row 8 -sticky ew",
-	"grid .fjobdata.lprocessing -column 0 -row 7 -sticky w",
-	"grid .fjobdata.lwaiting -column 0 -row 6 -sticky w",
-	"grid .fjobdata.lfailed -column 0 -row 8 -sticky w",
+	"grid .fjobdata.lprocessing -column 0 -row 7 -sticky w -padx 4",
+	"grid .fjobdata.lwaiting -column 0 -row 6 -sticky w -padx 4",
+	"grid .fjobdata.lfailed -column 0 -row 8 -sticky w -padx 4",
 
-	"grid .fjobdata.lelapsed -column 0 -row 10 -sticky w",
-	"grid .fjobdata.lpredicted -column 0 -row 11 -sticky w",
+	"grid .fjobdata.lelapsed -column 0 -row 10 -sticky w -padx 4",
+	"grid .fjobdata.lpredicted -column 0 -row 11 -sticky w -padx 4",
 	"grid .fjobdata.ltelapsed -column 1 -row 10 -sticky w",
 	"grid .fjobdata.ltpredicted -column 1 -row 11 -sticky w",
 
-	"grid .fjobdata.fb -column 0 -row 9 -sticky e -columnspan 2",
+	"grid .fjobdata.fb -column 0 -row 9 -sticky e -columnspan 2 -padx 4",
 	"grid .fjobdata.fb.bview -column 2 -row 0 -sticky ens",
 
-	"grid .fjobdata -in .fjobdata1",
+	"grid columnconfigure .fjobdata 1 -weight 1",
+	"pack .fjobdata -in .fjobdata1 -fill both -expand 1",
+};
+
+resultsscr := array[] of {
+	"frame .fres1 -borderwidth 1 -relief sunken -bg "+bgcard,
+	"frame .fres -bg "+bgcard,
+
+	"frame .fres.fhdr -bg "+bgheader,
+	"label .fres.ltitle -text {Job Results Browser} -bg "+bgheader+" -fg "+fgaccent+" -anchor w"+fontbsm,
+	"button .fres.bm0 -text {Files} -command {send butchan resmode 0} -takefocus 0 -bg "+bgcard+fontsm,
+	"button .fres.bm1 -text {Summary} -command {send butchan resmode 1} -takefocus 0 -bg "+bgchrome+fontsm,
+	"button .fres.bm2 -text {Log} -command {send butchan resmode 2} -takefocus 0 -bg "+bgchrome+fontsm,
+	"button .fres.bm3 -text {Nodes} -command {send butchan resmode 3} -takefocus 0 -bg "+bgchrome+fontsm,
+	"button .fres.breload -text {Reload} -command {send butchan resreload} -takefocus 0 -bg "+bgchrome+fontsm,
+	"pack .fres.ltitle -in .fres.fhdr -side left -padx 6 -pady 3",
+	"pack .fres.breload .fres.bm3 .fres.bm2 .fres.bm1 .fres.bm0 -in .fres.fhdr -side right -padx 2 -pady 2",
+
+	"frame .fres.fnav -bg "+bgchrome,
+	"button .fres.bup -text {Up ..} -command {send butchan resup} -takefocus 0 -bg "+bgcard+fontsm,
+	"button .fres.broot -text {Work Dir} -command {send butchan resroot} -takefocus 0 -bg "+bgcard+fontsm,
+	"label .fres.lpath -text {(select a job to browse its results)} -anchor w -bg "+bgchrome+" -fg #5a6675"+fontsm,
+	"pack .fres.bup .fres.broot -in .fres.fnav -side left -padx 3 -pady 2",
+	"pack .fres.lpath -in .fres.fnav -side left -fill x -expand 1 -padx 4",
+
+	"frame .fres.flist -bg "+bgcard,
+	"scrollbar .fres.flist.sb -command {.fres.flist.lb yview}",
+	"listbox .fres.flist.lb -yscrollcommand {.fres.flist.sb set} -height 145 -bg white -selectbackground "+bgsel+" -selectforeground black -borderwidth 1 "+fontcw,
+	"bind .fres.flist.lb <ButtonRelease-1> {send butchan respick}",
+	"pack .fres.flist.sb -in .fres.flist -side left -fill y",
+	"pack .fres.flist.lb -in .fres.flist -side left -fill both -expand 1",
+
+	"frame .fres.fview -bg "+bgcard,
+	"scrollbar .fres.fview.sby -command {.fres.fview.t yview}",
+	"scrollbar .fres.fview.sbx -orient horizontal -command {.fres.fview.t xview}",
+	"text .fres.fview.t -yscrollcommand {.fres.fview.sby set} -xscrollcommand {.fres.fview.sbx set} -wrap none -bg white -borderwidth 1 "+fontcw,
+	"grid .fres.fview.sby -row 0 -column 0 -sticky ns",
+	"grid .fres.fview.t -row 0 -column 1 -sticky nsew",
+	"grid .fres.fview.sbx -row 1 -column 1 -sticky ew",
+	"grid rowconfigure .fres.fview 0 -weight 1",
+	"grid columnconfigure .fres.fview 1 -weight 1",
+
+	"label .fres.lstat -text {Ready} -anchor w -bg "+bgchrome+" -fg #5a6675"+fontsm,
+
+	"pack .fres.fhdr -in .fres -side top -fill x",
+	"pack .fres.fnav -in .fres -side top -fill x",
+	"pack .fres.flist -in .fres -side top -fill x -padx 4 -pady 3",
+	"pack .fres.fview -in .fres -side top -fill both -expand 1 -padx 4 -pady 2",
+	"pack .fres.lstat -in .fres -side bottom -fill x -ipadx 6 -ipady 2",
+	"pack .fres -in .fres1 -fill both -expand 1",
 };
 
 
@@ -312,6 +402,7 @@ init(ctxt: ref Draw->Context, argv: list of string)
 
 	jobfmt = Fmtfile.new(jobsfmtspec);
 	monitorfmt = Fmtfile.new(monitorfmtspec);
+	clusterfmt = Fmtfile.new(clusternodespec);
 
 	jobconfig: list of ref JobConfig = nil;
 	jobconfigpath = "/grid/master" :: nil;
@@ -398,7 +489,7 @@ window(ctxt: ref Draw->Context, jobconfig: list of ref JobConfig)
 	C = Context.new();
 	C.jobconfig = common->list2array(jobconfig);
 	jobconfig = nil;
-	(top, title) := tkclient->toplevel(ctxt, "", "Job Monitor", tkclient->Appl);
+	(top, title) := tkclient->toplevel(ctxt, "", "Owen Scheduler", tkclient->Appl);
 	butchan := chan of string;
 	tk->namechan(top, butchan, "butchan");
 
@@ -424,7 +515,7 @@ window(ctxt: ref Draw->Context, jobconfig: list of ref JobConfig)
 
 	tkcmd(top, "send butchan refresh");
 	tkcmd(top, "pack propagate . 0");
-	tkcmd(top, ". configure -width 263 -height 550");
+	tkcmd(top, ". configure -width 920 -height 600");
 	resize(top);
 	firsttime := 1;
 	tkclient->onscreen(top, nil);
@@ -602,10 +693,59 @@ window(ctxt: ref Draw->Context, jobconfig: list of ref JobConfig)
 					jobviewpref = C.jobview;
 					showbars(top, C);
 					tkcmd(top, "update");
+				"resmode" =>
+					if (tl lst != nil) {
+						C.resmode = int hd tl lst;
+						setresmodebuttons(top, C.resmode);
+						if (C.selectjobi != -1 && C.selectjobi < len C.ajs)
+							showresults(top, C, C.ajs[C.selectjobi], 0);
+					}
+				"resreload" =>
+					if (C.selectjobi != -1 && C.selectjobi < len C.ajs)
+						showresults(top, C, C.ajs[C.selectjobi], 0);
+				"resup" =>
+					if (C.selectjobi != -1 && C.selectjobi < len C.ajs && C.resmode == RES_FILES) {
+						if (C.resdir != nil && C.resdir != C.resroot && len C.resdir > len C.resroot) {
+							p := common->isatback(C.resdir, "/");
+							if (p > 0) {
+								nd := C.resdir[:p];
+								if (len nd >= len C.resroot)
+									C.resdir = nd;
+								else
+									C.resdir = C.resroot;
+							} else
+								C.resdir = C.resroot;
+							populatefiles(top, C, C.ajs[C.selectjobi], 0);
+						}
+					}
+				"resroot" =>
+					if (C.selectjobi != -1 && C.selectjobi < len C.ajs) {
+						C.resmode = RES_FILES;
+						setresmodebuttons(top, C.resmode);
+						C.resdir = C.resroot;
+						populatefiles(top, C, C.ajs[C.selectjobi], 0);
+					}
+				"respick" =>
+					sel := tkcmd(top, ".fres.flist.lb curselection");
+					if (sel != nil && C.resentries != nil) {
+						idx := int sel;
+						if (idx >= 0 && idx < len C.resentries) {
+							ent := C.resentries[idx];
+							if (ent.isdir) {
+								C.resdir = ent.path;
+								if (C.selectjobi != -1 && C.selectjobi < len C.ajs)
+									populatefiles(top, C, C.ajs[C.selectjobi], 0);
+							} else {
+								C.resfile = ent.path;
+								previewfile(top, ent.path, ent.label);
+							}
+						}
+					}
 				"nojob" =>
 					updatejobdata2(top, nil, drawfont, barimg, bar, col);
 					updatejobdata(top, nil);
 					updatetime(top, nil,0);
+					clearresults(top, C);
 				"resize" =>
 					resize(top);
 				"exit" =>
@@ -670,7 +810,7 @@ selectjob(top: ref Tk->Toplevel, C: ref Context, id: int)
 	if (id != -1) {
 		w := string common->max(int tkcmd(top, ".fjobs cget -width"),
 						int tkcmd(top, ".fjob.fdisp.c cget -width"));
-		tkcmd(top, "frame .fselectjob -bg blue*0.25 -height 17 -width "+w);
+		tkcmd(top, "frame .fselectjob -bg "+bgselovl+" -height 17 -width "+w);
 		C.jobselecttag = tkcmd(top, ".fjob.fdisp.c create window 0 "+
 			string (17*id)+" -window .fselectjob -anchor nw");
 		tkcmd(top, ".fjob.fdisp.c see 0 "+string (17 * id)+" 1 " +
@@ -679,6 +819,7 @@ selectjob(top: ref Tk->Toplevel, C: ref Context, id: int)
 		spawn jobreader(C);
 		C.readerpid = <-C.readersync;
 		updatejobdata(top, C.ajs[id]);
+		showresults(top, C, C.ajs[id], 1);
 	}
 	else {
 		C.selectjobname = -1;
@@ -770,14 +911,16 @@ Context.new(): ref Context
 {
 	lastsort := array[NSORTS] of { * => 0};
 	invsort := array[NSORTS] of { * => 0};
-	lastsort[JOBS] = jQPOS;
+	lastsort[JOBS] = jJOBNO;
+	invsort[JOBS] = 1;
 	aminsize: array of array of int;
 	dummy: array of int = nil;
 	aminsize = array[NSORTS] of { * => dummy };
 	return ref Context(nil, lastsort, invsort, -1, -1, nil,
 				0, aminsize, chan of array of int, chan of int,
 				-1, -1,
-				nil, nil, nil, nil);
+				nil, nil, nil, nil,
+				RES_FILES, nil, nil, nil, nil);
 }
 
 JobStatus.cmp(a1, a2: ref JobStatus, sortkey: int): int
@@ -787,21 +930,17 @@ JobStatus.cmp(a1, a2: ref JobStatus, sortkey: int): int
 			return LT;
 		if (a1.status > a2.status)
 			return GT;
-		return common->sortint(a1.qpos, a2.qpos);
+		return common->sortint(a1.jobno, a2.jobno);
 	}
-	else if (sortkey == jQPOS){
-		r1 := (a1.status == "running")<<1;
-		r2 := a2.status == "running";
-		case r1 | r2 {
-		2r11 =>
-			return common->sortint(a1.qpos, a2.qpos);
-		2r10 =>
-			return r2;
-		2r01 =>
-			return r1;
-		2r00 =>
-			return common->sortint(a2.jobno, a1.jobno);
-		}
+	else if (sortkey == jCMDNAME) {
+		if (a1.shortcmd < a2.shortcmd)
+			return LT;
+		if (a1.shortcmd > a2.shortcmd)
+			return GT;
+		return common->sortint(a1.jobno, a2.jobno);
+	}
+	else if (sortkey == jTASKS) {
+		return common->sortint(a1.ncomplete, a2.ncomplete);
 	}
 	return common->sortint(a1.jobno, a2.jobno);
 }
@@ -836,6 +975,7 @@ readjobstatus(C: ref Context, auto: int): int
 			break;
 		}
 		jobno := int v[VJjobno].text();
+		jobid := getjobid(jobno);
 		starttime := -1;
 		duration := getduration(jobno);
 		desc := getdescription(jobno);
@@ -847,11 +987,15 @@ readjobstatus(C: ref Context, auto: int): int
 	
 		if (duration != -1)
 			starttime = daytime->now() - duration;
-		desc += selist2s(v[VJargv].val.els());
+		argels := v[VJargv].val.els();
+		(shortcmd, outfile) := parseargvinfo(argels);
+		desc += selist2s(argels);
 		prereq := v[VJprereq].val;
 		if(prereq.els() != nil)
 			desc += "\nPrerequisite:\n"+selist2s(prereq.els());
-		js := ref JobStatus (jobno, -1, desc, v[VJstatus].val.astext(), nil, starttime, 0);
+		ncomp := int v[VJncomplete].text();
+		ntot := int v[VJntotal].text();
+		js := ref JobStatus (jobno, -1, jobid, shortcmd, outfile, desc, v[VJstatus].val.astext(), ncomp, ntot, nil, starttime, 0);
 		l = js :: l;
 	}
 	C.ajs = array[len l] of ref JobStatus;
@@ -887,13 +1031,61 @@ getdescription(jobno: int): string
 	return nil;
 }
 
+getjobid(jobno: int): string
+{
+	iobuf := bufio->open(adminpath+"/"+string jobno+"/id", bufio->OREAD);
+	if (iobuf != nil)
+		return delnewline(iobuf.gets('\n'));
+	return nil;
+}
+
+parseargvinfo(se: list of ref Sexp): (string, string)
+{
+	cmd := "";
+	outfile := "";
+	prev := "";
+	for (; se != nil; se = tl se) {
+		t := (hd se).astext();
+		if (prev == "-o")
+			outfile = t;
+		if (cmd == nil)
+			cmd = t;
+		else if (t != nil && t[0] != '-' && prev != "-o" && prev != "-d") {
+			p := common->isatback(t, "/");
+			if (p >= 0 && p + 1 < len t)
+				t = t[p+1:];
+			if (len cmd + len t + 1 <= 22)
+				cmd += " " + t;
+		}
+		prev = t;
+	}
+	if (cmd == nil)
+		cmd = "job";
+	return (cmd, outfile);
+}
+
+statuscolor(st: string): string
+{
+	case st {
+	"running" => return "#117a37";
+	"complete" => return "#1a5fb4";
+	"stopped" => return "#b06000";
+	* => return "#cc2222";
+	}
+}
+
 updatejobdata(top: ref Tk->Toplevel, js: ref JobStatus)
 {
-	if (js == nil)
+	if (js == nil) {
+		tkcmd(top, ".fjobdata.ljobid configure -text {}");
 		tkcmd(top, ".fjobdata.farg.t delete 1.0 end");
-	else if (js.args != tkcmd(top, ".fjobdata.farg.t get 1.0 end")) {
-		tkcmd(top, ".fjobdata.farg.t delete 1.0 end");
-		tkcmd(top, ".fjobdata.farg.t insert 1.0 {"+js.args+"}");
+	}
+	else {
+		tkcmd(top, ".fjobdata.ljobid configure -text {"+js.jobid+"}");
+		if (js.args != tkcmd(top, ".fjobdata.farg.t get 1.0 end")) {
+			tkcmd(top, ".fjobdata.farg.t delete 1.0 end");
+			tkcmd(top, ".fjobdata.farg.t insert 1.0 "+tk->quote(js.args));
+		}
 	}
 }
 
@@ -915,19 +1107,24 @@ updatejobswin(top: ref Tk->Toplevel, C: ref Context): int
 			showselected = i;
 		si := string i;
 		sr := string row;
+		tasksstr := string C.ajs[i].ncomplete;
+		if (C.ajs[i].ntotal >= 0)
+			tasksstr += "/" + string C.ajs[i].ntotal;
 		tkcmd(top, "frame .fjobs.fcol"+si+" -width 10 -height 10 -borderwidth 1"+
 			" -relief raised -bg "+ jobcol[C.ajs[i].jobno % len jobcol]);
-		tkcmd(top, "label .fjobs.lname"+si+" -text {"+string C.ajs[i].jobno+"}"+nobg+font);
-		tkcmd(top, "label .fjobs.lstatus"+si+" -text {"+C.ajs[i].status+"} -fg red"+nobg+font);
-		tkcmd(top, "label .fjobs.lqpos"+si+" -text {"+string C.ajs[i].qpos+"}"+nobg+font);
+		tkcmd(top, "label .fjobs.lname"+si+" -text {"+string C.ajs[i].jobno+"}"+nobg+fontsm);
+		tkcmd(top, "label .fjobs.lcmd"+si+" -text {"+C.ajs[i].shortcmd+"}"+nobg+fontsm);
+		tkcmd(top, "label .fjobs.lstatus"+si+" -text {"+C.ajs[i].status+"} -fg "+statuscolor(C.ajs[i].status)+nobg+fontbsm);
+		tkcmd(top, "label .fjobs.ltasks"+si+" -text {"+tasksstr+"}"+nobg+fontsm);
 		tkcmd(top, "grid .fjobs.fcol"+si+" -row "+sr+" -column 0 -padx 2 -pady 2");
-		tkcmd(top, "grid .fjobs.lname"+si+" -row "+sr+" -column 1 -sticky w");
-		tkcmd(top, "grid .fjobs.lstatus"+si+" -row "+sr+" -column 2 -sticky w -padx 2");
-		tkcmd(top, "grid .fjobs.lqpos"+si+" -row "+sr+" -column 3 -sticky w -padx 2");
+		tkcmd(top, "grid .fjobs.lname"+si+" -row "+sr+" -column 1 -sticky w -padx 2");
+		tkcmd(top, "grid .fjobs.lcmd"+si+" -row "+sr+" -column 2 -sticky w -padx 3");
+		tkcmd(top, "grid .fjobs.lstatus"+si+" -row "+sr+" -column 3 -sticky w -padx 3");
+		tkcmd(top, "grid .fjobs.ltasks"+si+" -row "+sr+" -column 4 -sticky w -padx 3");
 		row++;
 	}
 	tkcmd(top, "frame .fjobs.fl -bg white -width 0 -height 0");
-	tkcmd(top, "grid .fjobs.fl -row 0 -column 4");
+	tkcmd(top, "grid .fjobs.fl -row 0 -column 5");
 	w := string common->max(int tkcmd(top, ".fjobs cget -width"),
 					int tkcmd(top, ".fjob.fdisp.c cget -width"));
 	h := tkcmd(top, ".fjobs cget -height");
@@ -1029,12 +1226,7 @@ updatejobdata2(top: ref Tk->Toplevel, js: ref JobStatus, font: ref Font, barimg:
 
 resize(top: ref Tk->Toplevel)
 {
-	height := tkcmd(top, ". cget -actheight");
-	width := int tkcmd(top, ". cget -actwidth");
-	if (width != 263) {
-		tkcmd(top, ". configure -width 263 -height "+height);
-		tkcmd(top, "update");
-	}
+	tkcmd(top, "update");
 }
 
 drawscreen(top: ref Tk->Toplevel, C: ref Context)
@@ -1046,71 +1238,402 @@ drawscreen(top: ref Tk->Toplevel, C: ref Context)
 	for (i = 0; i < len C.jobconfig; i++)
 		tkcmd(top, ".mnew add command -command {send butchan newjob "+
 			string i+"} -label {"+C.jobconfig[i].name+" Job}");
-	col := 2;
-	for (i = 0; i < len jobctlicons; i++) {
-		sc := string col;
-#		tkcmd(top, "button .fctl.fctl.b"+sc+" -command {send butchan jobbutton "+
-#			jobctlicons[i]+"} -takefocus 0 -image "+jobctlicons[i]);
-#		tkcmd(top, "grid .fctl.fctl.b"+sc+" -sticky w -row 0 -column "+sc);
-		tkcmd(top, "button .fctl.fb.b"+sc+" -command {send butchan jobbutton "+
-			jobctlicons[i]+"} -takefocus 0 -image "+jobctlicons[i]);
-		tkcmd(top, "grid .fctl.fb.b"+sc+" -sticky w -row 0 -column "+sc);
-		col++;
-	}
-	tkcmd(top, "grid columnconfigure .fctl.fctl "+string (col - 1)+" -minsize 40");
 	tkcmds(top, jobdatascr);
-	tkcmd(top, "grid columnconfigure .fjobdata 1 -minsize "+
-		string(int tkcmd(top, ".fjobdata cget -actwidth") -
-			int tkcmd(top, ".fjobdata.lprocessing cget -actwidth")));
+	tkcmds(top, resultsscr);
+	tkcmd(top, "grid columnconfigure .fjobdata 1 -minsize 130");
 
-	common->makescrollbox(top, JOBS, ".fjob.fdisp", 220, 50,  "-bg white -borderwidth 2",
-					(nil, nil) :: ("Job No.", nil) :: ("Status", nil) :: ("Queue", nil) :: nil);
+	common->makescrollbox(top, JOBS, ".fjob.fdisp", 295, 160,  "-bg white -borderwidth 1",
+					(nil, nil) :: ("#", nil) :: ("Job", nil) :: ("Status", nil) :: ("Tasks", nil) :: nil);
 	tkcmd(top, "grid rowconfigure .fjob.fdisp 1 -weight 1");
 
-	headings: list of (string, string) = nil;
-	for (pv := len packages - 1; pv >= 0; pv--) {
-		name := packages[pv] + " Version";
-		name[0] += 'A' - 'a';
-		headings = (name, nil) :: headings;
-	}
-	headings = ("Online","pcicon") :: ("Name", nil) :: ("IP Address", nil) :: ("Cpu", nil) ::
-			 ("Mem", nil) :: ("Tasks", nil) :: ("Jobs", nil) :: ("Last Connected", nil) :: headings;
+	tkcmd(top, "grid .fjob.fdisp -column 0 -row 0 -sticky nsew -padx 3 -pady 3");
+	tkcmd(top, "grid rowconfigure .fjob 0 -weight 1");
+	tkcmd(top, "grid columnconfigure .fjob 0 -weight 1");
 
-	tkcmd(top, "grid .fjob.fdisp -column 1 -row 1 -sticky senw -pady 5");
-	tkcmd(top, "grid rowconfigure .fjob 1 -weight 1");
+	tkcmd(top, "frame .f.fleft -bg "+bgchrome);
+	tkcmd(top, "pack .fjob -in .f.fleft -side top -fill both -expand 1");
+	tkcmd(top, "pack .fjobdata1 -in .f.fleft -side top -fill x -pady 6");
 
-	tkcmd(top, "frame .f.fleft");
-	tkcmd(top, "pack .fctl1 -in .f.fleft -side top -fill x");
-	tkcmd(top, ".fjob configure");
-	tkcmd(top, "pack .fjob -in .f.fleft -side top -fill y -expand 1");
-	
-	tkcmd(top, "pack .f.fleft -padx 10 -pady 10 -fill y -expand 0 -side left");
+	tkcmd(top, "pack .fctl1 -in .f -side top -fill x");
+	tkcmd(top, "pack .fbody -in .f -side top -fill both -expand 1");
+	tkcmd(top, "pack .f.fleft -in .fbody -padx 8 -pady 8 -fill y -expand 0 -side left");
+	tkcmd(top, "pack .fres1 -in .fbody -padx 8 -pady 8 -fill both -expand 1 -side left");
 
 	common->minsize(top, ".fjobdata");
-
-	tkcmd(top, "grid .fjobdata1 -in .fjob -row 3 -column 0 -columnspan 2 -sticky w");
-	#tkcmd(top, "grid rowconfigure .fjob 2 -minsize 5");
 
 	showbars(top, C);
 	for (i = 0; i < len jobrowminsize; i++)
 		tkcmd(top, "grid rowconfigure .fjobdata "+string jobrowminsize[i]+" -minsize 20");
+	setresmodebuttons(top, C.resmode);
+}
 
-#	wt := int tkcmd(top, ". cget -width");
-#	ht := int tkcmd(top, ". cget -height");
-#	w := int tkcmd(top, ".f cget -width");
-#	h = int tkcmd(top, ".f cget -height");
-#	diffx = wt - w;
-#	diffy = ht - h;
+updateclustersummary(top: ref Tk->Toplevel)
+{
+	iobuf := clusterfmt.open(adminpath+"/nodes");
+	if (iobuf == nil)
+		return;
+	online := 0;
+	total := 0;
+	tasks := 0;
+	for (;;) {
+		(v, nil) := clusterfmt.read(iobuf);
+		if (v == nil)
+			break;
+		if (len v[CN_ATTRS].recs == 0 && int v[CN_NCOMP].text() == 0)
+			continue;
+		total++;
+		if (int v[CN_NCONS].text() > 0)
+			online++;
+		tasks += int v[CN_NCOMP].text();
+	}
+	tkcmd(top, ".fctl.lcluster configure -text {Workers: "+string online+"/"+string total+" online  |  "+string tasks+" tasks done}");
+}
+
+setresmodebuttons(top: ref Tk->Toplevel, mode: int)
+{
+	for (i := 0; i < 4; i++) {
+		bg := bgchrome;
+		if (i == mode)
+			bg = bgcard;
+		tkcmd(top, ".fres.bm"+string i+" configure -bg "+bg);
+	}
+}
+
+clearresults(top: ref Tk->Toplevel, C: ref Context)
+{
+	C.resroot = nil;
+	C.resdir = nil;
+	C.resfile = nil;
+	C.resentries = nil;
+	tkcmd(top, ".fres.ltitle configure -text {Job Results Browser}");
+	tkcmd(top, ".fres.lpath configure -text {(select a job to browse its results)}");
+	tkcmd(top, ".fres.flist.lb delete 0 end");
+	tkcmd(top, ".fres.fview.t delete 1.0 end");
+	tkcmd(top, ".fres.lstat configure -text {No job selected}");
+}
+
+findworkdir(jobid: string): string
+{
+	if (jobid == nil)
+		return nil;
+	if (schedrootpath != nil) {
+		p := schedrootpath + "/grid/master/work/" + jobid;
+		if (sys->stat(p).t0 == 0)
+			return p;
+	}
+	p2 := "/grid/master/work/" + jobid;
+	if (sys->stat(p2).t0 == 0)
+		return p2;
+	return nil;
+}
+
+showresults(top: ref Tk->Toplevel, C: ref Context, js: ref JobStatus, autopreview: int)
+{
+	if (js == nil) {
+		clearresults(top, C);
+		return;
+	}
+	hdr := "Job #" + string js.jobno + " (" + js.shortcmd + ")";
+	if (js.jobid != nil)
+		hdr += "  [" + js.jobid + "]";
+	tkcmd(top, ".fres.ltitle configure -text "+tk->quote(hdr));
+
+	wdir := findworkdir(js.jobid);
+	if (C.resroot != wdir) {
+		C.resroot = wdir;
+		C.resdir = wdir;
+		C.resfile = nil;
+	}
+
+	case C.resmode {
+	RES_FILES =>
+		populatefiles(top, C, js, autopreview);
+	RES_SUMMARY =>
+		showsummary(top, C, js);
+	RES_LOG =>
+		showjoblog(top, js);
+	RES_NODES =>
+		showjobnodes(top, js);
+	}
+}
+
+setviewer(top: ref Tk->Toplevel, content, statmsg: string)
+{
+	tkcmd(top, ".fres.fview.t delete 1.0 end");
+	tkcmd(top, ".fres.fview.t insert 1.0 "+tk->quote(content));
+	tkcmd(top, ".fres.fview.t see 1.0");
+	tkcmd(top, ".fres.lstat configure -text "+tk->quote(statmsg));
+}
+
+filepriority(name: string): int
+{
+	case name {
+	"solutions.txt" or "results.txt" => return 1;
+	"output.log" or "result" => return 2;
+	"xcc_splits.txt" => return 3;
+	"log" => return 4;
+	* => return 5;
+	}
+}
+
+populatefiles(top: ref Tk->Toplevel, C: ref Context, js: ref JobStatus, autopreview: int)
+{
+	tkcmd(top, ".fres.flist.lb delete 0 end");
+	dir := C.resdir;
+	if (dir == nil)
+		dir = C.resroot;
+
+	entries: list of ref ResEntry = nil;
+
+	# Pin explicit -o output file at top if it exists outside workdir
+	if (js.outfile != nil) {
+		ofp := js.outfile;
+		if (schedrootpath != nil && sys->stat(schedrootpath + ofp).t0 == 0)
+			ofp = schedrootpath + ofp;
+		(ok, d) := sys->stat(ofp);
+		if (ok == 0 && (d.mode & Sys->DMDIR) == 0) {
+			lbl := sys->sprint("[OUT] %-34s %s", ofp, common->formatsize(d.length));
+			entries = ref ResEntry(lbl, ofp, 0, d.length) :: entries;
+		}
+	}
+
+	if (dir != nil) {
+		tkcmd(top, ".fres.lpath configure -text "+tk->quote(dir));
+		if (dir != C.resroot && len dir > len C.resroot) {
+			p := common->isatback(dir, "/");
+			up := C.resroot;
+			if (p > 0 && p >= len C.resroot)
+				up = dir[:p];
+			entries = ref ResEntry("[DIR] .. (parent directory)", up, 1, big 0) :: entries;
+		}
+		(dirs, n) := readdir->init(dir, readdir->NAME | readdir->COMPACT);
+		# Pass 1: priority files in priority order (solutions.txt/results.txt before splits & log)
+		for (prio := 1; prio <= 4; prio++) {
+			for (i := 0; i < n; i++) {
+				if ((dirs[i].mode & Sys->DMDIR) == 0 && filepriority(dirs[i].name) == prio) {
+					fp := dir + "/" + dirs[i].name;
+					lbl := sys->sprint("      %-34s %s", dirs[i].name, common->formatsize(dirs[i].length));
+					entries = ref ResEntry(lbl, fp, 0, dirs[i].length) :: entries;
+				}
+			}
+		}
+		# Pass 2: other regular files
+		for (i := 0; i < n; i++) {
+			if ((dirs[i].mode & Sys->DMDIR) == 0 && filepriority(dirs[i].name) >= 5) {
+				fp := dir + "/" + dirs[i].name;
+				lbl := sys->sprint("      %-34s %s", dirs[i].name, common->formatsize(dirs[i].length));
+				entries = ref ResEntry(lbl, fp, 0, dirs[i].length) :: entries;
+			}
+		}
+		# Pass 3: subdirectories (task folders)
+		for (i = 0; i < n; i++) {
+			if ((dirs[i].mode & Sys->DMDIR) != 0) {
+				dp := dir + "/" + dirs[i].name;
+				lbl := sys->sprint("[DIR] %s/", dirs[i].name);
+				entries = ref ResEntry(lbl, dp, 1, big 0) :: entries;
+			}
+		}
+	} else {
+		tkcmd(top, ".fres.lpath configure -text {(work directory not accessible locally; try Log or Nodes)}");
+	}
+
+	# Reverse into array preserving order
+	cnt := len entries;
+	arr := array[cnt] of ref ResEntry;
+	for (k := cnt - 1; k >= 0; k--) {
+		arr[k] = hd entries;
+		entries = tl entries;
+	}
+	C.resentries = arr;
+
+	for (i := 0; i < len arr; i++)
+		tkcmd(top, ".fres.flist.lb insert end "+tk->quote(arr[i].label));
+
+	if (autopreview) {
+		# Auto-open best primary output file
+		picked := -1;
+		for (i = 0; i < len arr; i++) {
+			if (!arr[i].isdir) {
+				picked = i;
+				break;
+			}
+		}
+		if (picked != -1) {
+			tkcmd(top, ".fres.flist.lb selection set "+string picked);
+			C.resfile = arr[picked].path;
+			previewfile(top, arr[picked].path, arr[picked].label);
+		} else if (dir != nil) {
+			# Check task0/Output/output.log or 0.done/result
+			p1 := dir + "/task0/Output/output.log";
+			p2 := dir + "/0.done/result";
+			if (sys->stat(p1).t0 == 0)
+				previewfile(top, p1, "task0/Output/output.log");
+			else if (sys->stat(p2).t0 == 0)
+				previewfile(top, p2, "0.done/result");
+			else
+				showsummary(top, C, js);
+		} else {
+			showjoblog(top, js);
+		}
+	}
+}
+
+readpreview(path: string): (string, big, int, int)
+{
+	fd := sys->open(path, Sys->OREAD);
+	if (fd == nil)
+		return (sys->sprint("Cannot open %s: %r", path), big 0, 0, 0);
+	(ok, st) := sys->fstat(fd);
+	total := big 0;
+	if (ok == 0)
+		total = st.length;
+	buf := array[8192] of byte;
+	out := "";
+	got := 0;
+	trunc := 0;
+	while (got < MAXPREVIEW) {
+		want := len buf;
+		if (got + want > MAXPREVIEW)
+			want = MAXPREVIEW - got;
+		n := sys->read(fd, buf, want);
+		if (n <= 0)
+			break;
+		out += string buf[:n];
+		got += n;
+	}
+	if (total > big got)
+		trunc = 1;
+	lines := 0;
+	for (i := 0; i < len out; i++)
+		if (out[i] == '\n')
+			lines++;
+	if (trunc)
+		out += sys->sprint("\n\n--- Truncated at %s of %s ---\n",
+			common->formatsize(big got), common->formatsize(total));
+	return (out, total, lines, trunc);
+}
+
+previewfile(top: ref Tk->Toplevel, path, nil: string)
+{
+	(txt, sz, lines, trunc) := readpreview(path);
+	stat := sys->sprint("Viewing: %s   (%s, %d lines)", path, common->formatsize(sz), lines);
+	if (trunc)
+		stat += " [truncated]";
+	setviewer(top, txt, stat);
+}
+
+showsummary(top: ref Tk->Toplevel, C: ref Context, js: ref JobStatus)
+{
+	tkcmd(top, ".fres.lpath configure -text {Summary for Job #"+string js.jobno+"}");
+	s := sys->sprint("Job #%d  (%s)\n", js.jobno, js.jobid);
+	s += sys->sprint("Status:   %s  (%d / %d tasks completed)\n", js.status, js.ncomplete, js.ntotal);
+	s += sys->sprint("Command:  %s\n", js.shortcmd);
+	if (C.resroot != nil)
+		s += sys->sprint("Work Dir: %s\n", C.resroot);
+	s += "------------------------------------------------------------\n\n";
+
+	# Check primary result files (solutions.txt, results.txt, or -o outfile)
+	primary := "";
+	if (C.resroot != nil && sys->stat(C.resroot + "/solutions.txt").t0 == 0)
+		primary = C.resroot + "/solutions.txt";
+	else if (C.resroot != nil && sys->stat(C.resroot + "/results.txt").t0 == 0)
+		primary = C.resroot + "/results.txt";
+	else if (js.outfile != nil && sys->stat(js.outfile).t0 == 0)
+		primary = js.outfile;
+
+	if (primary != nil) {
+		bio := bufio->open(primary, Sys->OREAD);
+		if (bio != nil) {
+			nsols := 0;
+			nlines := 0;
+			headtxt := "";
+			lastline := "";
+			while ((ln := bio.gets('\n')) != nil) {
+				nlines++;
+				if (len ln >= 4 && (ln[:4] == "SOL:" || (len ln > 10 && str->in('S', ln) && common->isatback(ln, "] SOL:") >= 0)))
+					nsols++;
+				if (nlines <= 25)
+					headtxt += ln;
+				lastline = ln;
+			}
+			bio.close();
+			s += sys->sprint("Primary Result File: %s\n", primary);
+			s += sys->sprint("Total Lines: %d", nlines);
+			if (nsols > 0)
+				s += sys->sprint("   |   Solutions Found: %d", nsols);
+			s += "\n";
+			if (lastline != nil)
+				s += "Final Line: " + lastline;
+			s += "\n--- Preview (first 25 lines) ---\n" + headtxt;
+		}
+	} else if (C.resroot != nil) {
+		# Aggregate task*/Output/output.log or *.done/result
+		(dirs, n) := readdir->init(C.resroot, readdir->NAME | readdir->COMPACT);
+		shown := 0;
+		for (i := 0; i < n && shown < 50; i++) {
+			if ((dirs[i].mode & Sys->DMDIR) == 0)
+				continue;
+			p1 := C.resroot + "/" + dirs[i].name + "/Output/output.log";
+			p2 := C.resroot + "/" + dirs[i].name + "/result";
+			fp := "";
+			if (sys->stat(p1).t0 == 0)
+				fp = p1;
+			else if (sys->stat(p2).t0 == 0)
+				fp = p2;
+			if (fp != nil) {
+				(txt, nil) := common->readfile(fp);
+				if (len txt > 200)
+					txt = txt[:200] + "...\n";
+				s += sys->sprint("[%s] %s", dirs[i].name, txt);
+				if (len txt == 0 || txt[len txt - 1] != '\n')
+					s += "\n";
+				shown++;
+			}
+		}
+		if (shown == 0)
+			s += "No task output files found yet in " + C.resroot + "\n";
+	} else {
+		s += "Work directory not accessible locally. Switch to Log or Nodes tabs to view scheduler data.\n";
+	}
+
+	setviewer(top, s, sys->sprint("Summary for Job #%d (%s)", js.jobno, js.status));
+}
+
+showjoblog(top: ref Tk->Toplevel, js: ref JobStatus)
+{
+	p := adminpath + "/" + string js.jobno + "/log";
+	tkcmd(top, ".fres.lpath configure -text "+tk->quote(p));
+	(txt, sz, lines, nil) := readpreview(p);
+	if (txt == nil)
+		txt = "(job log is empty)\n";
+	setviewer(top, txt, sys->sprint("Scheduler Log: %s (%s, %d lines)", p, common->formatsize(sz), lines));
+}
+
+showjobnodes(top: ref Tk->Toplevel, js: ref JobStatus)
+{
+	p := adminpath + "/" + string js.jobno + "/nodes";
+	tkcmd(top, ".fres.lpath configure -text "+tk->quote(p));
+	(txt, err) := common->readfile(p);
+	if (err != 0 || txt == nil)
+		txt = "(no active node entries for this job)\n";
+	(grp, gerr) := common->readfile(adminpath + "/" + string js.jobno + "/group");
+	out := "=== Job #" + string js.jobno + " Group ===\n";
+	if (gerr == 0 && grp != nil)
+		out += grp + "\n";
+	else
+		out += "(all global nodes)\n";
+	out += "\n=== Job Nodes (/admin/" + string js.jobno + "/nodes) ===\n" + txt + "\n";
+	setviewer(top, out, "Job Nodes for Job #"+string js.jobno);
 }
 
 refreshjobs(top: ref Tk->Toplevel, C: ref Context)
 {
 	(n, nil) := sys->stat(adminpath);
 	if (n == -1) {
-		# sys->print("stat %s failed, reconnecting: %r\n", adminpath);
 		tkcmd(top, "send butchan reconnect");
 		return;
 	}
+	updateclustersummary(top);
 	readjobs := readjobstatus(C, 0);
 	if (readjobs) {
 		common->sort(C.ajs, C.lastsortmode[JOBS], C.invsortmode[JOBS]);
@@ -1123,18 +1646,15 @@ refresh(top: ref Tk->Toplevel, C: ref Context, firsttime, auto: int)
 {
 	(n, nil) := sys->stat(adminpath);
 	if (n == -1) {
-		# sys->print("stat2 %s failed, reconnecting: %r\n", adminpath);
 		tkcmd(top, "send butchan reconnect");
 		return;
 	}
+	updateclustersummary(top);
 
 	if (readjobstatus(C, auto)) {
 		common->sort(C.ajs, C.lastsortmode[JOBS], C.invsortmode[JOBS]);
-		if (firsttime) {
-			for (i := 0; i < len C.ajs; i++) {
-				if (C.ajs[i].qpos == 0)
-					C.selectjobname = C.ajs[i].jobno;
-			}
+		if (firsttime && len C.ajs > 0) {
+			C.selectjobname = C.ajs[0].jobno;
 		}
 		updatejobswin(top, C);
 		C.aminsize[JOBS] = common->doheading(top, ".fjobs", ".fjob.fdisp", nil, 1);

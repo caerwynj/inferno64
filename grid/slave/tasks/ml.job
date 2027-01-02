@@ -1,7 +1,14 @@
 load std
 # Owen worker task script for inferno-ml hyperparameter sweep runs (from mlgen)
-fn run {
-	read line
-	(idx cmd args) := `{echo $line}
-	/dis/ml/$cmd.dis $args
+fn runtask {
+	line := `{cat}
+	(idx cmd args) := $line
+	/dis/ml/$cmd.dis $args > result
+}
+
+fn submit {
+	cat result
+}
+
+fn killtask {
 }
